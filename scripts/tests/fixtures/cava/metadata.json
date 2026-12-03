@@ -1,0 +1,8 @@
+{
+ "channel_videos": {"videoIds": ["EupAFEXwvNs", "UkGJ0KYHubA", "liveStream01"]},
+ "videos": [
+  {"id": "EupAFEXwvNs", "title": "Trump nos Avisará Cuándo Invertir. José Luis Cava", "uploadDate": "2026-12-03T10:53:13Z", "isLive": false, "channel": {"id": "UCvCCLJkQpRg0NdT3zNcI08A", "name": "José Luis Cava"}},
+  {"id": "UkGJ0KYHubA", "title": "Sólo Hay 1 Salida", "uploadDate": "2026-12-02T20:40:27Z", "isLive": false, "channel": {"id": "UCvCCLJkQpRg0NdT3zNcI08A", "name": "José Luis Cava"}},
+  {"id": "liveStream01", "title": "Directo", "uploadDate": "2026-12-03T09:00:00Z", "isLive": true, "channel": {"id": "UCvCCLJkQpRg0NdT3zNcI08A", "name": "José Luis Cava"}}
+ ]
+}

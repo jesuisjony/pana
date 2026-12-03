@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCvCCLJkQpRg0NdT3zNcI08A"/>
+ <id>yt:channel:vCCLJkQpRg0NdT3zNcI08A</id>
+ <yt:channelId>vCCLJkQpRg0NdT3zNcI08A</yt:channelId>
+ <title>José Luis Cava</title>
+ <published>2014-09-16T09:42:02+00:00</published>
+ <entry>
+  <id>yt:video:e9_vjyor-ro</id>
+  <yt:videoId>e9_vjyor-ro</yt:videoId>
+  <title>Una crisis bancaria y de bonos obligaría a la Fed a imprimir dinero. José Luis Cava</title>
+  <published>2026-12-02T13:02:17+00:00</published>
+  <updated>2026-12-03T01:10:00+00:00</updated>
+ </entry>
+ <entry>
+  <id>yt:video:EupAFEXwvNs</id>
+  <yt:videoId>EupAFEXwvNs</yt:videoId>
+  <title>Trump nos Avisará Cuándo Invertir. José Luis Cava</title>
+  <published>2026-12-03T10:53:13+00:00</published>
+  <updated>2026-12-03T11:20:00+00:00</updated>
+ </entry>
+ <entry>
+  <id>yt:video:UkGJ0KYHubA</id>
+  <yt:videoId>UkGJ0KYHubA</yt:videoId>
+  <title>Sólo Hay 1 Salida</title>
+  <published>2026-12-02T20:40:27+00:00</published>
+  <updated>2026-12-02T21:00:00+00:00</updated>
+ </entry>
+ <entry>
+  <id>yt:video:noPublished</id>
+  <title>Entry without a publication date is skipped</title>
+ </entry>
+</feed>
