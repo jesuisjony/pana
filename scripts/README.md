@@ -1,6 +1,6 @@
 # scripts
 
-These are small, read-only helpers for the recurring data work bots do. They use stdlib Python 3.9+ only and have no dependencies. They never place orders, sign transactions or write to any external service. The only credential is an optional env var for SEC (`SEC_USER_AGENT`).
+These are small, read-only helpers for the recurring data work bots do. They use stdlib Python 3.9+ only and have no dependencies. They never place orders, sign transactions or write to any external service. The only credentials are optional env vars: `SEC_USER_AGENT` for SEC and `FMP_API_KEY` for `disclosures.py`'s free FMP latest pull. Neither is ever printed.
 
 ## Contract
 
@@ -23,6 +23,7 @@ These are small, read-only helpers for the recurring data work bots do. They use
 | `crypto_derivs.py` | spot, daily closes, funding, OI, long/short ratio (Binance and Hyperliquid), distance to levels | Perps, Porto · Crypto | `providers/hyperliquid.py` (part) |
 | `listing_markets.py` | Binance spot, Binance perp and Hyperliquid perp for a new listing | Lee | none (new) |
 | `fomc_day.py` | whether a date is an FOMC decision day, and the next one | post-FOMC council, Cava, Phillip | none (new) |
+| `disclosures.py` | Pelosi House PTRs and Trump OGE filings (official), Open Cabinet 278-T rows and coverage (`OC_STALE`), FMP house/senate latest (optional), new vs a seen-state file | Nancy | `providers/disclosures.py`, `open_cabinet.py`, `workflows/disclosures.py` |
 | `snapshot_diff.py` | print only rows not seen before, with an optional silent mode and re-arming | all | none (new) |
 
 ## Tests
@@ -31,9 +32,15 @@ These are small, read-only helpers for the recurring data work bots do. They use
 python3 -m unittest discover -s scripts/tests -v
 ```
 
-There are 51 offline tests. They need no network. On 2026-12-03 all 51 passed. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
+There are 60 offline tests. They need no network. On 2026-12-03 all 60 passed. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
 
 The ISM tests replay rocket's 2026-12-02 run from `fixtures/ism/`. The fixtures are the recorded PR Newswire releases (trimmed to the title, headings and release body), SEC companyfacts with only the EPS tags, the last 45 Yahoo bars per name, and the run's prices and expected results. Two more mutations were caught: a P/E cap of 30 instead of 40, and quarter growth used in place of TTM growth.
+
+The disclosures tests replay the 2026-12-03 House, OGE and Open Cabinet responses from `fixtures/disclosures/`. Open Cabinet is cut to 149 of its 32,479 rows, with every 278-T kept. The expected values in `rocket-expected.json` come from rocket's own providers on the same files, in four cases: as recorded, stale export, a 278-T missing, and an export older than the posting. FMP latest uses Nancy's public 2026-12-02 and 12-03 pulls. Four more mutations were caught:
+- any tier counted as stock
+- `OC_STALE` failing the run
+- an FMP outage wiping the seen-state
+- bond text skipped for untyped rows
 
 ## Live runs (2026-12-03, about 11:20 ART)
 
@@ -51,6 +58,7 @@ The ISM tests replay rocket's 2026-12-02 run from `fixtures/ism/`. The fixtures 
 | `edgar_eps.py PEP NUE JPM` | OK once the default User-Agent was changed. SEC returned 403 for one string. |
 | `edgar_eps.py PEP --price PEP=140` | TTM EPS 7.95, TTM growth +51.1%, P/E 17.6. The FY rows still show -13.7% for FY2025. |
 | `ism_report.py` | Manufacturing November 55.4 and Services November 55.8, both `CURRENT` from the publisher. The official roundup path also worked. |
+| `disclosures.py` (no FMP key) | 15 House, 24 OGE, 32,479 Open Cabinet rows, coverage `COVERED`, FMP `NotConfigured` and optional, exit 0. These match rocket's fresh run from the same day. The second run with the saved state gave `NO_NEW_RECORDS`. |
 | `ism_run.py` | `ACTION_REQUIRED`. Handoff TXN, CAT, NUE, PEP, JPM and GOOGL, with levels as of the Dec 2 close. Exit 0. |
 
 ## Adding a script
