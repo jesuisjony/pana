@@ -68,11 +68,44 @@ Approved on 2026-11-23 or stated directly later. Porto records Jhonny's reply as
 - `scripts/yahoo_closes.py` returns completed closes and the reference close for "green vs prior close".
 - `scripts/fred_series.py VIXCLS DGS10 BAMLH0A0HYM2` returns the regime inputs, and `yahoo_closes.py ^GSPC DX-Y.NYB` returns the rest.
 
-The shared levels file format is in `scripts/zones.py --help`. Suggested location: `~/.pana/levels.json`. Porto owns it.
+- `scripts/levels.py` reads and writes the shared levels file. Its subcommands are `validate`, `show`, `set`, `remove` and `merge-ism`. The format is in its `--help`.
+
+## Shared levels file
+
+The shared levels file is planned to replace the levels in Phillip's prompts, Porto's prompt and ISM's messages. Neither bot reads it yet (deprecation step 3).
+
+- **Location.** Both bots use the same path: `$PANA_LEVELS` if set, else `~/.pana/levels.json`.
+- **Contents.** The file holds levels only: `as_of`, and per name `ticker`, `zone`, `stop`, `buy_close`, `trims`, `capped`, `source` and `updated`. `levels.py` rejects every other key, so shares, cost basis, wallet and account data cannot enter it.
+- **Writers.** Porto owns the file and edits names with `levels.py set` and `levels.py remove`. ISM writes only through `levels.py merge-ism`. Phillip never writes it.
+- **Readers.** Phillip and Porto pass the same file to `zones.py`.
+
+After each ISM run, the ISM bot or Porto merges the `WATCH` and `BUY_CANDIDATE` levels:
+
+```bash
+python3 scripts/ism_run.py > ism.json
+python3 scripts/levels.py merge-ism ism.json
+```
+
+`merge-ism` sets `zone`, `buy_close` and `stop` (from `invalidation`) for each name and tags it `source: "ism <report month>"`. It keeps Porto's `trims` and `capped`. It never removes a name that ISM did not return. If the ISM run had upstream failures, it merges what came back and exits 2.
+
+Porto adds or changes a name with one command. `set` replaces the whole entry, so pass every field you want to keep:
+
+```bash
+python3 scripts/levels.py set PEP --zone 137.27 140.48 --stop 132.45 --buy-close 140.16 --trim 160 --source porto
+python3 scripts/levels.py show --table
+```
+
+Both bots then run the same check against the same levels:
+
+```bash
+python3 scripts/zones.py "${PANA_LEVELS:-$HOME/.pana/levels.json}" --mode close --allow mid,low
+```
+
+Every write validates the file, replaces it atomically and keeps the previous version as `levels.json.bak`.
 
 ## Known gaps and TODO
 
-- **Levels live in too many places.** Today they live in three Phillip routine prompts, Porto's prompt, ISM's messages and memory. Porto and Phillip disagreed on the ISM names on 2026-12-03 (PEP, JPM, NUE). TODO: move them to one levels file that both bots read.
+- **Levels live in too many places.** Today they live in three Phillip routine prompts, Porto's prompt, ISM's messages and memory. Porto and Phillip disagreed on the ISM names on 2026-12-03 (PEP, JPM, NUE). The [shared levels file](#shared-levels-file) and `scripts/levels.py` exist now. TODO: seed the file from Porto's current list and switch both bots to it (deprecation step 3).
 - **No premarket source.** Yahoo's chart API has no premarket print, so `zones.py --mode live` refuses to run before the open. The 11:07 morning check's source is UNVERIFIED.
 - **The regime is not scripted.** Several thresholds are ranges (10y over 5.05 to 5.15, S&P above about 7420 to 7550), so the regime call stays with the LLM. TODO: ask Jhonny for single numbers and script it.
 - The X veto check is manual. On 2026-11-27 a MU buy was skipped because the X check wasn't done.

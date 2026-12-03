@@ -25,6 +25,7 @@ import fred_series  # noqa: E402
 import ism_levels  # noqa: E402
 import ism_report  # noqa: E402
 import ism_run  # noqa: E402
+import levels  # noqa: E402
 import listing_markets  # noqa: E402
 import snapshot_diff  # noqa: E402
 from _common import Upstream, gather, unwrap  # noqa: E402
@@ -455,6 +456,130 @@ class IsmRunDec2(unittest.TestCase):
                 "--prices", str(ISM / "prices.json"))
         self.assertEqual(p.returncode, 1)
         self.assertEqual(json.loads(p.stdout)["status"], "INPUT_ERROR")
+
+
+class Levels(unittest.TestCase):
+    """The shared levels file: one writer path, the format zones.py reads, levels only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ism = run("ism_run.py", "--as-of", "2026-12-01",
+                      "--manufacturing-html", str(ISM / "manufacturing-2026-11.html"),
+                      "--services-html", str(ISM / "services-2026-10.html"),
+                      "--companyfacts-dir", str(ISM / "companyfacts"), "--charts-dir", str(ISM / "charts"),
+                      "--prices", str(ISM / "prices.json")).stdout
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.file = self.dir / "nested" / "levels.json"
+
+    def levels(self, *args, stdin=None):
+        return run("levels.py", *args, stdin=stdin)
+
+    def read(self):
+        return json.loads(self.file.read_text())
+
+    def test_set_show_remove_round_trip(self):
+        p = self.levels("set", "pep", str(self.file), "--zone", "137.27", "140.48", "--stop", "132.45",
+                        "--buy-close", "140.16", "--trim", "160", "--trim", "170", "--capped",
+                        "--source", "porto", "--as-of", "2026-12-01")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.levels("set", "JPM", str(self.file), "--zone", "310.53", "317.91").returncode, 0)
+        data = self.read()
+        self.assertEqual(data["as_of"], "2026-12-01")
+        pep = data["names"][0]
+        self.assertEqual({k: pep[k] for k in ("ticker", "zone", "stop", "buy_close", "trims", "capped", "source")},
+                         {"ticker": "PEP", "zone": [137.27, 140.48], "stop": 132.45, "buy_close": 140.16,
+                          "trims": [160.0, 170.0], "capped": True, "source": "porto"})
+        shown = json.loads(self.levels("show", str(self.file)).stdout)
+        self.assertEqual(shown, data)
+        self.assertIn("PEP", self.levels("show", str(self.file), "--table").stdout)
+        self.assertEqual(self.levels("remove", "pep", str(self.file)).returncode, 0)
+        self.assertEqual([n["ticker"] for n in self.read()["names"]], ["JPM"])
+        self.assertEqual(self.levels("remove", "PEP", str(self.file)).returncode, 1)
+
+    def test_default_file_comes_from_env(self):
+        env = {**os.environ, "PANA_LEVELS": str(self.file)}
+        p = subprocess.run([sys.executable, str(SCRIPTS / "levels.py"), "set", "NUE", "--zone", "239.62", "246.81"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.read()["names"][0]["ticker"], "NUE")
+
+    def test_merge_ism_lands_dec2_watch_levels_and_keeps_trims(self):
+        self.levels("set", "PEP", str(self.file), "--zone", "1", "2", "--trim", "160", "--capped",
+                    "--as-of", "2026-11-20")
+        self.levels("set", "MSFT", str(self.file), "--zone", "470", "488", "--capped", "--as-of", "2026-11-20")
+        p = self.levels("merge-ism", "-", str(self.file), stdin=self.ism)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["merged"], ["TXN", "CAT", "NUE", "PEP", "GOOGL", "JPM"])
+        data = self.read()
+        self.assertEqual(data["as_of"], "2026-12-01")
+        by = {n["ticker"]: n for n in data["names"]}
+        self.assertEqual([n["ticker"] for n in data["names"]][:2], ["PEP", "MSFT"])
+        self.assertEqual(by["MSFT"]["zone"], [470.0, 488.0])  # not in ISM output: untouched
+        self.assertEqual((by["PEP"]["trims"], by["PEP"]["capped"]), ([160.0], True))
+        for t, lv in DEC2["handoff_levels"].items():
+            self.assertEqual((by[t]["zone"], by[t]["buy_close"], by[t]["stop"]),
+                             (lv["zone"], lv["buy_close"], lv["invalidation"]), t)
+        self.assertEqual(by["PEP"]["source"], "ism November 2026")
+        self.assertEqual(by["GOOGL"]["source"], "ism October 2026")
+        again = self.levels("merge-ism", "-", str(self.file), stdin=self.ism)
+        self.assertEqual(again.returncode, 0)
+        self.assertEqual([n["ticker"] for n in self.read()["names"]], [n["ticker"] for n in data["names"]])
+
+    def test_merge_ism_with_upstream_failures_exits_2(self):
+        ism = {**json.loads(self.ism), "upstream_failures": ["JPM yahoo: down"]}
+        p = self.levels("merge-ism", "-", str(self.file), stdin=json.dumps(ism))
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(len(self.read()["names"]), 6)
+        self.assertEqual(self.levels("merge-ism", "-", str(self.file), stdin='{"status": "INPUT_ERROR"}').returncode, 1)
+
+    def test_validate_rejects_bad_zone_and_holdings(self):
+        ok = {"ticker": "PEP", "zone": [137.27, 140.48]}
+        cases = {
+            "zone low 140.48 must be below high 137.27": [{"ticker": "PEP", "zone": [140.48, 137.27]}],
+            "unknown key 'shares'": [{**ok, "shares": 3}],
+            "unknown key 'cost_basis'": [{**ok, "cost_basis": 139.0}],
+            "duplicate ticker": [ok, ok],
+            "ticker must be a non-empty uppercase string": [{**ok, "ticker": "pep"}],
+            "capped must be true or false": [{**ok, "capped": "yes"}],
+        }
+        for message, names in cases.items():
+            self.assertIn(message, "\n".join(levels.validate({"as_of": "2026-12-01", "names": names})))
+        self.assertIn("unknown top-level key 'wallet'",
+                      levels.validate({"as_of": "2026-12-01", "names": [], "wallet": "x"})[0])
+        self.file.parent.mkdir()
+        self.file.write_text(json.dumps({"as_of": "2026-12-01", "names": [{**ok, "account": "x"}]}))
+        p = self.levels("validate", str(self.file))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("unknown key 'account'", p.stderr)
+        self.assertEqual(self.levels("set", "JPM", str(self.file), "--zone", "1", "2").returncode, 1)
+        self.assertEqual(self.levels("set", "JPM", str(self.dir / "x.json"), "--zone", "2", "1").returncode, 1)
+        self.assertFalse((self.dir / "x.json").exists())
+
+    def test_write_keeps_one_deep_bak(self):
+        self.levels("set", "PEP", str(self.file), "--zone", "1", "2")
+        self.assertFalse(Path(str(self.file) + ".bak").exists())
+        self.levels("set", "JPM", str(self.file), "--zone", "3", "4")
+        self.levels("set", "NUE", str(self.file), "--zone", "5", "6")
+        bak = json.loads(Path(str(self.file) + ".bak").read_text())
+        self.assertEqual([n["ticker"] for n in bak["names"]], ["PEP", "JPM"])
+        self.assertEqual(sorted(p.name for p in self.file.parent.iterdir()), ["levels.json", "levels.json.bak"])
+
+    def test_zones_reads_a_levels_py_file(self):
+        self.levels("merge-ism", "-", str(self.file), stdin=self.ism)
+        self.assertEqual(self.read()["as_of"], "2026-12-01")  # a new file takes the levels date
+        self.levels("set", "MSFT", str(self.file), "--zone", "470", "488", "--capped", "--source", "porto")
+        prices = self.dir / "prices.json"
+        prices.write_text(json.dumps({"PEP": {"price": 139.0, "ref_close": 138.0},
+                                      "MSFT": {"price": 478.41, "ref_close": 475.46}}))
+        p = run("zones.py", str(self.file), "--mode", "live", "--prices", str(prices))
+        self.assertEqual(p.returncode, 2)  # names without a price are reported unavailable
+        rows = {r["ticker"]: r for r in json.loads(p.stdout)["rows"]}
+        self.assertEqual(rows["PEP"]["alerts"], ["BUY_THIRD"])
+        self.assertEqual(rows["MSFT"]["alerts"], [])  # capped survives the round trip
 
 
 class Fomc(unittest.TestCase):

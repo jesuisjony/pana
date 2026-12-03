@@ -79,6 +79,7 @@ The bot has not switched. It still runs `rocket ism`. Follow these steps to swit
 5. Treat exit 2 as "a source failed", not "nothing new". The JSON is still printed.
 6. To replay a past session, add `--as-of YYYY-MM-DD`. To replay from saved files, add the offline flags (`--manufacturing-html`, `--services-html`, `--companyfacts-dir`, `--charts-dir`, `--prices`).
 7. Send the `WATCH` and `BUY_CANDIDATE` levels to Phillip and Porto as today. Phillip's close check runs `zones.py` with `buy_close` and `invalidation`.
+8. Once Phillip and Porto read the shared levels file, run `python3 scripts/levels.py merge-ism ism.json` after each run instead. It is the only way ISM writes that file. See [Shared levels file](traditional-portfolio.md#shared-levels-file).
 
 Differences from `rocket ism`:
 
