@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -21,6 +22,8 @@ import edgar_eps  # noqa: E402
 import fomc_day  # noqa: E402
 import fred_series  # noqa: E402
 import ism_levels  # noqa: E402
+import ism_report  # noqa: E402
+import ism_run  # noqa: E402
 import listing_markets  # noqa: E402
 import snapshot_diff  # noqa: E402
 from _common import Upstream, gather, unwrap  # noqa: E402
@@ -286,6 +289,173 @@ class Edgar(unittest.TestCase):
         self.assertEqual(edgar_eps.annual_eps(facts, 3)["tag"], "EarningsPerShareBasic")
 
 
+ISM = FIXTURES / "ism"
+DEC2 = json.loads((ISM / "dec2-expected.json").read_text()) if ISM.exists() else {}
+
+
+def ism_html(name, kind):
+    html = (ISM / name).read_text()
+    return ism_report.parse_report(html, kind, ism_report.canonical_url(html))
+
+
+class IsmReport(unittest.TestCase):
+    """Recorded PR Newswire releases parse to the lists rocket's Dec 2 run used."""
+    DEC1_CLOSE = ism_report.decision_time("2026-12-01")
+
+    def test_dec2_reports_match_rocket(self):
+        for kind, name in (("manufacturing", "manufacturing-2026-11.html"), ("services", "services-2026-10.html")):
+            got, want = ism_html(name, kind), DEC2["reports"][kind]
+            self.assertEqual((got["report_month"], got["pmi"], got["source_url"]),
+                             (want["report_month"], want["pmi"], want["source_url"]), kind)
+            self.assertEqual(got["expanding"], want["expanding"], kind)
+            self.assertEqual(got["contracting"], want["contracting"], kind)
+
+    def test_row_is_current_labeled_publisher_and_ranked(self):
+        row = ism_report.report_row(ism_html("manufacturing-2026-11.html", "manufacturing"), self.DEC1_CLOSE)
+        self.assertEqual((row["release_status"], row["status"], row["source"]), ("CURRENT", "VALID", "publisher"))
+        self.assertEqual(row["publication_date"], "2026-12-01")
+        self.assertEqual(row["expanding"][0], {"rank": 1, "industry": "transportation equipment"})
+
+    def test_services_month_follows_the_third_business_day(self):
+        nov = ism_html("services-2026-11.html", "services")
+        self.assertEqual(nov["pmi"], 55.8)
+        self.assertEqual(ism_report.report_row(nov, self.DEC1_CLOSE)["status"], "UNPUBLISHED")
+        self.assertEqual(ism_report.report_row(nov, ism_report.decision_time("2026-12-03"))["status"], "VALID")
+        october = ism_report.report_row(ism_html("services-2026-10.html", "services"), ism_report.decision_time("2026-12-03"))
+        self.assertEqual(october["status"], "STALE")
+
+    def test_wrong_report_type_is_rejected(self):
+        html = (ISM / "services-2026-10.html").read_text()
+        with self.assertRaises(ValueError):
+            ism_report.parse_report(html, "manufacturing", "https://example.invalid/report")
+
+    def test_official_roundup_is_labeled_official(self):
+        parsed = {"kind": "manufacturing", "report_month": "November 2026", "pmi": 55.4, "expanding": ["machinery"],
+                  "contracting": [], "source_url": "https://www.ismworld.org/x/roundup-november-2026-manufacturing/"}
+        row = ism_report.report_row(parsed, self.DEC1_CLOSE)
+        self.assertEqual(row["source"], "official")
+        self.assertIn("official", row["pmi_source"])
+
+
+class EdgarTtm(unittest.TestCase):
+    """Slim Dec 2 companyfacts (EPS tags only) reproduce rocket's TTM and P/E."""
+
+    def facts(self, ticker):
+        ciks = edgar_eps.cik_map(json.loads((ISM / "companyfacts/company_tickers.json").read_text()))
+        return json.loads((ISM / f"companyfacts/CIK{ciks[ticker]:010d}.json").read_text())
+
+    def test_pep_ttm_growth_is_positive_while_fy_is_negative(self):
+        out = edgar_eps.fundamentals(self.facts("PEP"), date(2026, 12, 1), 142.665)
+        self.assertEqual(out["rows"][-1]["growth_pct"], -13.7)
+        self.assertAlmostEqual(out["ttm"]["eps_ttm"], 7.95)
+        self.assertAlmostEqual(out["ttm"]["eps_growth"], 0.5114, places=4)
+        self.assertEqual(out["ttm"]["eps_window"], "TTM")
+        self.assertAlmostEqual(out["pe_ttm"], 17.9453, places=4)
+
+    def test_every_researched_name_matches_rocket(self):
+        prices = json.loads((ISM / "prices.json").read_text())
+        for want in DEC2["candidates"]:
+            if want["eps_ttm"] is None:
+                continue
+            out = edgar_eps.fundamentals(self.facts(want["ticker"]), date(2026, 12, 1), prices[want["ticker"]])
+            self.assertEqual((out["ttm"]["eps_ttm"], out["ttm"]["eps_growth"], out["pe_ttm"]),
+                             (want["eps_ttm"], want["eps_growth"], want["pe_ttm"]), want["ticker"])
+
+    def test_negative_eps_has_no_pe_and_filings_after_cutoff_are_ignored(self):
+        self.assertIsNone(edgar_eps.pe_ttm(-1.98, 11.88))
+        self.assertIsNone(edgar_eps.pe_ttm(7.95, None))
+        self.assertIsNone(edgar_eps.ttm_eps(self.facts("PEP"), date(2021, 1, 1)))
+
+    def test_cache_wrapper_is_unwrapped(self):
+        raw = {"cik": 1}
+        self.assertIs(edgar_eps.unwrap({"day": "2026-12-02", "retrieved_at": "x", "payload": raw}), raw)
+        self.assertIs(edgar_eps.unwrap(raw), raw)
+
+
+class IsmMapping(unittest.TestCase):
+    EXPOSURE = json.loads(ism_run.EXPOSURE.read_text())
+
+    def reports(self):
+        now = ism_report.decision_time("2026-12-01")
+        return {"manufacturing": ism_report.report_row(ism_html("manufacturing-2026-11.html", "manufacturing"), now),
+                "services": ism_report.report_row(ism_html("services-2026-10.html", "services"), now)}
+
+    def test_expanding_is_long_contracting_is_short_and_unmapped_listed(self):
+        rows, unmapped = ism_run.seeds(self.reports(), self.EXPOSURE)
+        self.assertEqual([(r["ticker"], r["direction"]) for r in rows][:2], [("F", "long"), ("TXN", "long")])
+        self.assertEqual({r["ticker"] for r in rows if r["direction"] == "short"}, {"VLO", "WY"})
+        self.assertEqual([u["industry"] for u in unmapped], DEC2["unmapped_industries"])
+
+    def test_report_that_is_not_current_maps_nothing(self):
+        reports = self.reports()
+        reports["services"]["release_status"] = "STALE"
+        rows, _ = ism_run.seeds(reports, self.EXPOSURE)
+        self.assertFalse({"UPS", "GOOGL", "WMT", "JPM"} & {r["ticker"] for r in rows})
+
+
+class IsmClassify(unittest.TestCase):
+    SEED = {"ticker": "X", "industry": "machinery", "direction": "long"}
+    LEVELS = {"status": "WATCH", "note": "wait", "as_of": "2026-12-01", "close": 10.0, "zone": [9.0, 9.2],
+              "buy_close": 9.18, "invalidation": 8.7, "distance_to_zone_pct": 8.7, "atr14": 0.2, "unit_clamped": False}
+
+    def research(self, growth, pe, levels=LEVELS):
+        return {"fundamentals": {"ttm": {"eps_growth": growth, "eps_ttm": 1.0}, "pe_ttm": pe},
+                "price": 10.0, "price_basis": "provided", "levels": levels}
+
+    def test_gate_bounds(self):
+        self.assertEqual(ism_run.classify(self.SEED, self.research(0.0, 40.0))["classification"], "WATCH")
+        self.assertEqual(ism_run.classify(self.SEED, self.research(-0.01, 20.0))["classification"], "NOT_INTERESTING")
+        self.assertEqual(ism_run.classify(self.SEED, self.research(0.2, 40.01))["classification"], "NOT_INTERESTING")
+
+    def test_missing_inputs_need_review_before_the_gate(self):
+        row = ism_run.classify(self.SEED, self.research(-2.7, None))
+        self.assertEqual((row["classification"], row["missing"]), ("NEEDS_REVIEW", ["EPS growth and valuation"]))
+        row = ism_run.classify(self.SEED, {"errors": ["yahoo: down"]})
+        self.assertEqual(row["missing"], ["current market evidence", "current fundamentals", "EPS growth and valuation"])
+
+    def test_short_is_input_only(self):
+        row = ism_run.classify({**self.SEED, "direction": "short"}, {})
+        self.assertEqual((row["classification"], row["fundamentals"]), ("SHORT_INPUT", None))
+
+
+class IsmRunDec2(unittest.TestCase):
+    """End to end on recorded inputs: same classes, handoff and levels as rocket's Dec 2 run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proc = run("ism_run.py", "--as-of", "2026-12-01",
+                       "--manufacturing-html", str(ISM / "manufacturing-2026-11.html"),
+                       "--services-html", str(ISM / "services-2026-10.html"),
+                       "--companyfacts-dir", str(ISM / "companyfacts"), "--charts-dir", str(ISM / "charts"),
+                       "--prices", str(ISM / "prices.json"))
+        cls.out = json.loads(cls.proc.stdout)
+
+    def test_exit_and_status(self):
+        self.assertEqual(self.proc.returncode, 0, self.proc.stderr)
+        self.assertEqual((self.out["status"], self.out["operational"]), ("ACTION_REQUIRED", "PARTIAL"))
+        self.assertEqual(self.out["upstream_failures"], [])
+
+    def test_classifications(self):
+        self.assertEqual([(c["ticker"], c["industry"], c["classification"]) for c in self.out["candidates"]],
+                         [(c["ticker"], c["industry"], c["classification"]) for c in DEC2["candidates"]])
+        self.assertEqual(self.out["handoff"], ["TXN", "CAT", "NUE", "PEP", "GOOGL", "JPM"])
+        self.assertEqual(self.out["missing_research"], ["F: EPS growth and valuation", "DOW: EPS growth and valuation"])
+
+    def test_watch_levels_to_the_cent(self):
+        got = {c["ticker"]: {k: c["levels"][k] for k in ("zone", "buy_close", "invalidation", "close")}
+               for c in self.out["candidates"] if c["levels"]}
+        self.assertEqual(got, DEC2["handoff_levels"])
+
+    def test_missing_offline_file_is_input_error(self):
+        p = run("ism_run.py", "--as-of", "2026-12-01",
+                "--manufacturing-html", str(ISM / "manufacturing-2026-11.html"),
+                "--services-html", str(ISM / "services-2026-10.html"),
+                "--companyfacts-dir", str(ISM / "companyfacts"), "--charts-dir", str(ISM / "nope"),
+                "--prices", str(ISM / "prices.json"))
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(json.loads(p.stdout)["status"], "INPUT_ERROR")
+
+
 class Fomc(unittest.TestCase):
     def setUp(self):
         self.meetings = fomc_day.parse_calendar((FIXTURES / "fomc_calendar.htm").read_text())
@@ -310,7 +480,8 @@ class Fomc(unittest.TestCase):
 class HelpFlags(unittest.TestCase):
     def test_every_script_has_help(self):
         for s in ("fred_series.py", "yahoo_closes.py", "zones.py", "crypto_derivs.py",
-                  "edgar_eps.py", "fomc_day.py", "snapshot_diff.py", "listing_markets.py", "ism_levels.py"):
+                  "edgar_eps.py", "fomc_day.py", "snapshot_diff.py", "listing_markets.py", "ism_levels.py",
+                  "ism_report.py", "ism_run.py"):
             p = run(s, "--help")
             self.assertEqual(p.returncode, 0, s)
             self.assertIn("usage", p.stdout, s)

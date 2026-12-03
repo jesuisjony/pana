@@ -33,26 +33,77 @@ Each month, use the ISM PMI reports to find US stocks in expanding industries. G
 
 ## Scripts
 
-- `scripts/ism_levels.py TICKER... [--as-of DATE]` ports rocket's support-band math. It reproduced all six 2026-12-01 levels to the cent (zone, buy-close and invalidation for PEP, JPM, NUE, TXN, CAT and GOOGL). The formula is in its `--help`.
-- `scripts/edgar_eps.py` returns annual diluted EPS and YoY growth from EDGAR. It is not rocket's TTM EPS. For PEP, the FY2025 annual change is -13.7%, while rocket's TTM-based run reported about +51%. Don't use it as a drop-in for rocket's gate.
+- `scripts/ism_run.py` runs the whole filter: reports, mapping, TTM fundamentals, gate, levels, classes. It is the pana replacement for `rocket ism`. The steps and classes are in its `--help`.
+- `scripts/ism_report.py` fetches and parses the Manufacturing and Services releases. It tries the PR Newswire archive first and the ismworld.org roundup second, as rocket does. Each report shows `pmi_source`, `source` (`publisher` or `official`) and `found_by`.
+- `scripts/edgar_eps.py TICKER... [--price TICKER=P] [--as-of DATE]` returns annual EPS rows plus rocket's TTM EPS, TTM YoY growth and P/E TTM. For PEP on 2026-12-01 the FY2025 change is -13.7% and the TTM change is +51.1%. The gate uses the TTM figure.
+- `scripts/ism_levels.py TICKER... [--as-of DATE]` computes the support band, buy-close line and invalidation. `ism_run.py` calls the same function.
 - `scripts/yahoo_closes.py TICKER --range 3mo --bars 65` replaces the inline 1-month and 3-month high pull.
 - `scripts/zones.py --mode close` with `buy_close` and `stop` (use the invalidation) runs Phillip's 17:58 ISM close check.
 
+`config/industry_exposure.json` maps each ISM industry to reviewed issuers. It is a copy of rocket's file (reviewed 2026-09-08), not a list of holdings.
+
+### Parity with the 2026-12-02 rocket run
+
+`ism_run.py` was run offline with `--as-of 2026-12-01` on these inputs:
+
+- The recorded Manufacturing (November, 55.4) and Services (October, 54.5) releases.
+- The Dec 2 EDGAR cache.
+- Yahoo bars recorded 2026-12-03.
+- The Dec 2 intraday prices.
+
+It matched rocket on every output:
+
+- Classes: TXN, CAT, NUE, PEP, GOOGL and JPM are `WATCH`, F and DOW are `NEEDS_REVIEW`, UPS and WMT are `NOT_INTERESTING`, and VLO and WY are `SHORT_INPUT`.
+- TTM EPS, TTM growth and P/E TTM match exactly for all 10 researched names.
+- The zone, buy-close, invalidation and close of the six `WATCH` names match to the cent.
+- The 22 unmapped industries match.
+- The status is `ACTION_REQUIRED`, and the operational status is `PARTIAL`.
+
+`scripts/tests` reruns this check on slim fixtures in `scripts/tests/fixtures/ism/`.
+
+A live run on 2026-12-03 picked up the November Services release (55.8). It returned the same six `WATCH` names with levels as of the Dec 2 close.
+
+## What the ISM bot would change
+
+The bot has not switched. It still runs `rocket ism`. Follow these steps to switch:
+
+1. Run from the pana repo root on the shared box. No install is needed. The run needs Python 3.9+ and network access to PR Newswire, ismworld.org, SEC and Yahoo.
+2. Set `SEC_USER_AGENT` in the env. The old `ROCKET_SEC_USER_AGENT` also works. Never commit its value.
+3. Replace `rocket ism --json` with this command:
+
+	```bash
+	python3 scripts/ism_run.py > ism.json
+	```
+
+4. Read `status`, `handoff`, `candidates[].levels`, `missing_research`, `unmapped_industries` and `upstream_failures` from `ism.json`.
+5. Treat exit 2 as "a source failed", not "nothing new". The JSON is still printed.
+6. To replay a past session, add `--as-of YYYY-MM-DD`. To replay from saved files, add the offline flags (`--manufacturing-html`, `--services-html`, `--companyfacts-dir`, `--charts-dir`, `--prices`).
+7. Send the `WATCH` and `BUY_CANDIDATE` levels to Phillip and Porto as today. Phillip's close check runs `zones.py` with `buy_close` and `invalidation`.
+
+Differences from `rocket ism`:
+
+- No FMP key is read and no FMP call is made. Sources are SEC EDGAR and Yahoo only. Rocket could compare EPS across two providers. Pana cannot, so an alert is not a "two-provider reconfirmation".
+- No `ROCKET_*` or `NAVE_*` state, portfolio or watch files are read or written. Rocket's `research_candidates` state and run store are not kept. Save `ism.json` yourself if you need history.
+- No news check and no `rocket shorts`. `SHORT_INPUT` rows are listed for a separate review only.
+- The output is one flat JSON object. Rocket's `schema_version`, `run_id` and `evidence` envelope are gone.
+- P/E uses Yahoo's latest price. With `--as-of` and no `--prices`, it uses that session's close (`price_basis` says which).
+
+Before rocket goes away, run both for the next Manufacturing and Services releases and compare classes and levels (deprecation step 4).
+
 ## Known gaps and TODO
 
-- ISM headline and industry parsing is not ported. It stays in rocket (`providers/ism.py`). Rocket's lessons apply to any port. Keep Manufacturing and Services separate. The headline PMI is not the industry ranking. Never use `NMFBAI` (Services Business Activity) as the Services composite.
-- The fundamentals gate (EPS growth at least 0 and P/E TTM above 0 and at most 40) needs TTM EPS. Without FMP, only rocket's EDGAR quarterly derivation does this today.
-- `config/industry_exposure.json` maps industries to tickers and was reviewed 2026-09-08. TODO: move it to pana or to ISM's own repo before rocket goes away.
+- Rocket's news check (`meaningful_new_information`) is not ported. A name with material news is not held back for review.
 - The run location is unstable (VPS, Macs or the box).
-- F and DOW were `NEEDS_REVIEW` with no company research on 2026-12-02.
+- F and DOW were `NEEDS_REVIEW` on 2026-12-02 because their TTM EPS is negative, so there is no P/E. They stay `NEEDS_REVIEW` in pana for the same reason.
+- `config/industry_exposure.json` maps 12 of the industries. On 2026-12-02, 22 ranked industries had no mapping.
 
 ## Rocket dependencies
 
 | Rocket piece | Decision |
 |---|---|
 | `candidates.py` ISM support band, `providers/equity_history.py` | **Ported** to `scripts/ism_levels.py`. Verified against real output. |
-| `providers/ism.py`, `workflows/ism.py` (report fetch and parse) | **Keep** until ported. Port next, with the rocket ISM HTML fixtures as tests. |
-| `providers/edgar.py`, `providers/fundamentals.py` (TTM EPS, P/E) | **Keep** until ported. `edgar_eps.py` covers annual EPS only. |
-| `config/industry_exposure.json` | **Move** to pana or the ISM bot. It is data, not code. |
-| `providers/fmp.py`, `providers/massive.py` | **Drop.** These are paid sources Jhonny won't use. |
+| `providers/ism.py`, `workflows/ism.py` (report fetch, parse, classes) | **Ported** to `scripts/ism_report.py` and `scripts/ism_run.py`. Matches the 2026-12-02 run. |
+| `providers/edgar.py` (TTM EPS, P/E from Yahoo price) | **Ported** to `scripts/edgar_eps.py`. Matches the 2026-12-02 run for all 10 names. |
+| `config/industry_exposure.json` | **Copied** to pana `config/`. |
+| `providers/fmp.py`, `providers/massive.py`, `providers/news.py` | **Drop.** FMP and Massive are paid sources Jhonny won't use. News is not ported. |
 | `rocket shorts` (needs a prior ISM or disclosures run) | **Drop.** No bot was seen using it. ISM reported "no shorts". |
