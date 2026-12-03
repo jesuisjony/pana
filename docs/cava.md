@@ -18,7 +18,7 @@ Give Jhonny a daily, fact-checked read of José Luis Cava's YouTube videos. Cava
 - **Schedule:** the automation "Jose Luis Cava daily brief" ran and finished at about 10:34 ART on 2026-12-03. Cava uploads between about 07:50 and 10:30 ART. The exact cron is UNVERIFIED.
 - **Flow:** a background executor writes `/workspace/cava/YYYY-MM-DD-brief.md` and `/workspace/cava/YYYY-MM-DD-tape.md`. The parent chat reads the brief, rewrites it lightly without changing numbers, and sends it to Jhonny. Lasting facts go to the `cava-daily-brief` workstream memory.
 - **Data sources:**
-	- The video itself. How the transcript is fetched today is UNVERIFIED. Rocket's `cava` workflow used the YouTube RSS feed plus Supadata (`SUPADATA_API_KEY`).
+	- The video itself. How the transcript is fetched today is UNVERIFIED. Rocket's `cava` workflow used the YouTube RSS feed plus Supadata (`SUPADATA_API_KEY`). `scripts/cava_feed.py` now does the same fetch without rocket.
 	- The market tape: S&P 500, Nasdaq, Dow, futures, VIX, 10y and 2y yields, DXY, WTI and Brent, gold, BTC, jobless claims, and Jhonny's watchlist closes.
 	- FedWatch odds for the next meetings. These come from web search, because there is no free API.
 	- Web search for context, for example Reuters and Investing.com bank targets.
@@ -34,6 +34,8 @@ Give Jhonny a daily, fact-checked read of José Luis Cava's YouTube videos. Cava
 
 ## Scripts
 
+- `scripts/cava_feed.py list --since <last seen published>` lists new videos from the channel's YouTube RSS feed, newest first, with id, title, published, url and source. `NO_NEW_VIDEOS` with exit 0 means RSS answered and nothing is newer. Exit 2 with `UPSTREAM_UNAVAILABLE` means no source answered, so the run can't conclude that there's no video. When RSS fails and `SUPADATA_API_KEY` is set, it falls back to Supadata metadata. That path rejects the whole set if any video id, channel id or publication time doesn't match, and it drops live streams. Tested live on 2026-12-03: 15 videos, newest `EupAFEXwvNs` published 10:53 UTC.
+- `scripts/cava_feed.py transcript VIDEO_ID --lang es` returns `{video_id, language, source, text, retrieved_at}` from Supadata. It polls an async job up to 4 times, 2 s apart, as rocket did. A missing key, a failed job or an empty transcript gives `TRANSCRIPT_UNAVAILABLE` with exit 2, never empty text. The key is read from the environment only and is never printed. It hasn't been run against Supadata live. The tests replay recorded-shape responses.
 - `scripts/yahoo_closes.py ^GSPC ^IXIC ^DJI ES=F ^VIX ^TNX DX-Y.NYB GC=F CL=F BZ=F` returns the whole equity, rates, dollar and commodity tape in one call. Tested live on 2026-12-03, and the values matched the brief.
 - `scripts/fred_series.py DGS10 DGS2 EFFR WALCL WDTGAL RRPONTSYD` returns official yields and liquidity, which rocket's `macro` workflow covered. Tested live on 2026-12-03, and the 10y matched (5.06%, +13 bp). FRED drops browser-like User-Agents, so the scripts send a plain one.
 - `scripts/crypto_derivs.py` returns BTC spot and daily closes.
@@ -41,7 +43,7 @@ Give Jhonny a daily, fact-checked read of José Luis Cava's YouTube videos. Cava
 
 ## Known gaps and TODO
 
-- The transcript source and the scorecard file location are UNVERIFIED. Write both here once confirmed.
+- Whether the bot already fetches transcripts through Supadata, and where the scorecard file lives, are UNVERIFIED. Write both here once confirmed.
 - FedWatch odds and jobless claims still come from web search. Claims had a single source on 2026-12-03.
 - `DTWEXBGS` on FRED is the broad dollar index, not DXY. Use Yahoo `DX-Y.NYB` for DXY.
 - Memory writes fail above 500 characters and the journal memory type is read-only (platform limits seen on 2026-12-03). Keep scorecard facts short, or move the scorecard to a file.
@@ -52,5 +54,6 @@ Give Jhonny a daily, fact-checked read of José Luis Cava's YouTube videos. Cava
 | Rocket piece | Decision |
 |---|---|
 | `rocket macro` (`EFFR`, `WDTGAL`, `RRPONTSYD`, `WALCL` via `providers/fred.py`) | **Ported** to `scripts/fred_series.py`, CSV path only. |
-| `rocket cava` (`workflows/cava.py`, `providers/cava_discovery.py`, `supadata.py`, `claim_verification.py`, `indicators.py`) | **Drop** after confirming the bot doesn't call it. The bot reads the video and checks claims itself. The RSS and Supadata fetch is small enough to live in the bot. |
+| `rocket cava` discovery and transcript (`workflows/cava.py` RSS parsing, `providers/cava_discovery.py`, `supadata.py`) | **Ported** to `scripts/cava_feed.py`. |
+| `rocket cava` claim checks and scorecard (`claim_verification.py`, `indicators.py`, the rest of `workflows/cava.py`) | **Drop.** The bot checks claims with its LLM against `yahoo_closes.py` and `fred_series.py`. Remove only after confirming the bot doesn't call `rocket cava`. |
 | Rocket lesson "Cava is an optional overlay" | **Keep** as a rule. No other bot should stop working when Cava is late. |

@@ -10,13 +10,15 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import date
+from unittest import mock
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(SCRIPTS))
 
+import cava_feed  # noqa: E402
 import crypto_derivs  # noqa: E402
 import disclosures  # noqa: E402
 import edgar_eps  # noqa: E402
@@ -767,9 +769,144 @@ class Disclosures(unittest.TestCase):
         self.assertEqual((code, out), (1, None))
 
 
+class CavaFeed(unittest.TestCase):
+    DIR = FIXTURES / "cava"
+    KEY = "sd-test-key-do-not-print"
+    NOW = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+
+    def cli(self, *args, key=None):
+        env = {k: v for k, v in os.environ.items() if k != "SUPADATA_API_KEY"}
+        if key:
+            env["SUPADATA_API_KEY"] = key
+        p = subprocess.run([sys.executable, str(SCRIPTS / "cava_feed.py"), *args],
+                           capture_output=True, text=True, timeout=30, env=env)
+        return p.returncode, (json.loads(p.stdout) if p.stdout.strip() else None), p
+
+    def in_process(self, argv, key, rss_error=None, supadata=None):
+        """Run main() with RSS failing and Supadata answered by supadata(url) -> payload."""
+        sent = []
+
+        def fake_json(url, headers=None, **kw):
+            sent.append(headers)
+            return supadata(url)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"SUPADATA_API_KEY": key} if key else {}, clear=False), \
+                mock.patch.object(cava_feed, "http_get", side_effect=rss_error or Upstream("rss down", 503)), \
+                mock.patch.object(cava_feed, "http_json", side_effect=fake_json), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            if not key:
+                os.environ.pop("SUPADATA_API_KEY", None)
+            code = cava_feed.main(argv)
+        return code, json.loads(out.getvalue()), out.getvalue() + err.getvalue(), sent
+
+    def metadata(self, **override):
+        m = json.loads((self.DIR / "metadata.json").read_text())
+        rows = {r["id"]: r for r in m["videos"]}
+        for vid, patch in override.items():
+            rows[vid] = {**rows[vid], **patch}
+
+        def answer(url):
+            if "/channel/videos" in url:
+                return m["channel_videos"]
+            return rows[url.split("id=")[1]]
+        return answer
+
+    def test_rss_parses_newest_first_and_skips_incomplete_entries(self):
+        videos = cava_feed.parse_rss((self.DIR / "feed.xml").read_text())
+        self.assertEqual([v["id"] for v in videos], ["EupAFEXwvNs", "UkGJ0KYHubA", "e9_vjyor-ro"])
+        self.assertEqual(videos[0], {"id": "EupAFEXwvNs", "title": "Trump nos Avisará Cuándo Invertir. José Luis Cava",
+                                     "published": "2026-12-03T10:53:13+00:00",
+                                     "url": "https://www.youtube.com/watch?v=EupAFEXwvNs", "source": "youtube.rss"})
+
+    def test_since_is_strictly_after_and_limit_applies_after_it(self):
+        feed = str(self.DIR / "feed.xml")
+        code, out, _ = self.cli("list", "--rss-file", feed, "--since", "2026-12-02T20:40:27Z")
+        self.assertEqual((code, out["status"], [v["id"] for v in out["videos"]]), (0, "OK", ["EupAFEXwvNs"]))
+        code, out, _ = self.cli("list", "--rss-file", feed, "--since", "2026-12-01", "--limit", "2")
+        self.assertEqual([v["id"] for v in out["videos"]], ["EupAFEXwvNs", "UkGJ0KYHubA"])
+        code, out, _ = self.cli("list", "--rss-file", feed, "--since", "2026-12-03T10:53:13+00:00")
+        self.assertEqual((code, out["status"], out["videos"]), (0, "NO_NEW_VIDEOS", []))
+
+    def test_bad_inputs_exit_1(self):
+        self.assertEqual(self.cli("list", "--rss-file", str(self.DIR / "metadata.json"))[0], 1)
+        self.assertEqual(self.cli("list", "--rss-file", str(self.DIR / "feed.xml"), "--since", "yesterday")[0], 1)
+        self.assertEqual(self.cli("transcript", "not-a-video-id")[0], 1)
+
+    def test_metadata_identity_checks(self):
+        m = json.loads((self.DIR / "metadata.json").read_text())
+        ids, rows = m["channel_videos"]["videoIds"], m["videos"]
+        videos = cava_feed.videos_from_metadata(ids, rows, self.NOW)
+        self.assertEqual([v["id"] for v in videos], ["EupAFEXwvNs", "UkGJ0KYHubA"])  # live stream dropped
+        bad = [{"channel": {"id": "UCsomeoneElse000000000000"}}, {"id": "otherVideo1"},
+               {"uploadDate": "2026-12-04T10:00:00Z"}, {"uploadDate": None}]
+        for patch in bad:
+            with self.subTest(patch=patch), self.assertRaises(Upstream):
+                cava_feed.videos_from_metadata(ids, [{**rows[0], **patch}, *rows[1:]], self.NOW)
+
+    def test_fallback_runs_only_with_key_and_rejects_mismatch(self):
+        code, out, text, sent = self.in_process(["list"], self.KEY, supadata=self.metadata())
+        self.assertEqual((code, out["status"], out["source"]), (0, "OK", "supadata.metadata"))
+        self.assertEqual([v["source"] for v in out["videos"]], ["supadata.metadata"] * 2)
+        self.assertEqual(out["unavailable"][0]["source"], "youtube.rss")
+        self.assertEqual(sent[0]["x-api-key"], self.KEY)
+        self.assertNotIn(self.KEY, text)
+
+        code, out, text, _ = self.in_process(
+            ["list"], self.KEY, supadata=self.metadata(UkGJ0KYHubA={"channel": {"id": "UCimpostor"}}))
+        self.assertEqual((code, out["status"], out["videos"]), (2, "UPSTREAM_UNAVAILABLE", []))
+        self.assertIn("identity mismatch", out["unavailable"][1]["error"])
+        self.assertNotIn(self.KEY, text)
+
+        code, out, _, sent = self.in_process(["list"], None, supadata=self.metadata())
+        self.assertEqual((code, out["status"], sent), (2, "UPSTREAM_UNAVAILABLE", []))
+        self.assertIn("NotConfigured", out["unavailable"][1]["error"])
+
+    def test_missing_key_is_exit_2_not_an_empty_success(self):
+        code, out, p = self.cli("transcript", "EupAFEXwvNs")
+        self.assertEqual((code, out["status"]), (2, "TRANSCRIPT_UNAVAILABLE"))
+        self.assertIn("SUPADATA_API_KEY is not set", out["reason"])
+        self.assertNotIn("text", out)
+
+    def test_transcript_ready_and_async_job(self):
+        code, out, _ = self.cli("transcript", "EupAFEXwvNs", "--transcript-file", str(self.DIR / "transcript-ready.json"))
+        self.assertEqual(code, 0)
+        self.assertEqual({k: out[k] for k in ("video_id", "language", "source")},
+                         {"video_id": "EupAFEXwvNs", "language": "es", "source": "supadata"})
+        self.assertIn("reloj corto", out["text"])
+        self.assertIn("retrieved_at", out)
+        code, out, _ = self.cli("transcript", "EupAFEXwvNs", "--transcript-file", str(self.DIR / "transcript-job.json"))
+        self.assertEqual((code, out["text"]), (0, "Buenos días. El reloj largo es bajista."))
+        code, out, _ = self.cli("transcript", "EupAFEXwvNs", "--transcript-file", str(self.DIR / "transcript-failed.json"))
+        self.assertEqual((code, out["status"]), (2, "TRANSCRIPT_UNAVAILABLE"))
+        self.assertIn("ended failed", out["reason"])
+
+    def test_polling_gives_up_after_four_checks(self):
+        calls, sleeps = [], []
+
+        def get(path, params):
+            calls.append((path, params))
+            return {"jobId": "j1"} if len(calls) == 1 else {"status": "active"}
+        with self.assertRaises(cava_feed.TranscriptUnavailable) as ctx:
+            cava_feed.fetch_transcript("EupAFEXwvNs", "es", get, sleep=sleeps.append)
+        self.assertEqual([c[0] for c in calls], ["transcript"] + ["transcript/j1"] * 4)
+        self.assertEqual(calls[0][1]["lang"], "es")
+        self.assertEqual(sleeps, [2.0, 2.0, 2.0])
+        self.assertIn("not ready after 4 checks", str(ctx.exception))
+
+    def test_live_transcript_failure_never_prints_the_key(self):
+        def supadata(url):
+            if url.endswith("/transcript/j1"):
+                raise Upstream(url.split("?")[0] + ": HTTPError: 500", 500)
+            return {"jobId": "j1"}
+        code, out, text, sent = self.in_process(["transcript", "EupAFEXwvNs"], self.KEY, supadata=supadata)
+        self.assertEqual((code, out["status"]), (2, "TRANSCRIPT_UNAVAILABLE"))
+        self.assertEqual(sent[0]["x-api-key"], self.KEY)
+        self.assertNotIn(self.KEY, text)
+
+
 class HelpFlags(unittest.TestCase):
     def test_every_script_has_help(self):
-        for s in ("fred_series.py", "yahoo_closes.py", "zones.py", "crypto_derivs.py",
+        for s in ("cava_feed.py", "fred_series.py", "yahoo_closes.py", "zones.py", "crypto_derivs.py",
                   "edgar_eps.py", "fomc_day.py", "snapshot_diff.py", "listing_markets.py", "ism_levels.py",
                   "ism_report.py", "ism_run.py", "disclosures.py"):
             p = run(s, "--help")
