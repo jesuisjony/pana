@@ -23,9 +23,10 @@ Observed in the bots' chats up to 2026-12-03:
 | `candidates.py` ISM support band | `scripts/ism_levels.py` | done, reproduced 2026-12-01 levels exactly |
 | `workflows/watch.py` (deterministic ZONE watches) | `scripts/zones.py` with Jhonny's thirds rules | done, tested offline and live |
 | `providers/hyperliquid.py` (`metaAndAssetCtxs`) | `scripts/crypto_derivs.py`, `scripts/listing_markets.py` | done, tested live |
-| `providers/edgar.py` | `scripts/edgar_eps.py` (annual EPS only, no TTM) | partial |
+| `providers/edgar.py` | `scripts/edgar_eps.py` (annual EPS, TTM EPS, P/E TTM) | done, matches the 2026-12-02 run |
+| `providers/ism.py`, `workflows/ism.py` | `scripts/ism_report.py`, `scripts/ism_run.py` | done offline, matches the 2026-12-02 run; side-by-side with `rocket ism` pending |
 | Rocket's NAVE lessons (`docs/ROCKET_PLAN.md`) | [README](../README.md) principles: failure is not "nothing new", partial coverage is still a result, unknown stays unknown | done |
-| `config/industry_exposure.json` | pana or the ISM bot | TODO |
+| `config/industry_exposure.json` | pana `config/industry_exposure.json` | done (copied as-is) |
 
 ## What each bot does itself
 
@@ -35,7 +36,7 @@ Observed in the bots' chats up to 2026-12-03:
 - **Lee** keeps its webhook Worker and moves `listings/` into its own repo or next to whale.
 - **Fomo** keeps its Cloudflare Worker. It never depended on rocket.
 - **Nancy** keeps `rocket disclosures` until a port is done (step 5).
-- **ISM** keeps `rocket ism` until the report parser and TTM EPS are ported (step 4).
+- **ISM** keeps `rocket ism` until the side-by-side check in step 4 passes. The pana port exists (`scripts/ism_run.py`). See [ISM](ism.md#what-the-ism-bot-would-change) for the switch.
 
 ## What to drop
 
@@ -54,7 +55,7 @@ These pieces have no current user. Stop maintaining them. Leave the code in the 
 - **Hugging Face dataset `jhonnyisaacc/rocket`.** It is public and holds about 1 GB of memecoin follower-study captures under `docs/research/...` paths. Rocket's README is the only pointer to it. Keep the dataset. Archive the repo instead of deleting it, so the paths still resolve. Note the dataset in Fomo's doc (done).
 - **Shared env file.** The research env on the box sets `ROCKET_*` and `NAVE_*` names that point at missing files. Nancy unsets them per run. Clean them up only after Nancy stops calling rocket. Other bots may source the same file.
 - **ISM run location.** ISM has run rocket on a VPS, on two Macs and on the shared box. A port must run on the box with no extra installs.
-- **Fundamentals without FMP.** Only rocket's EDGAR quarterly logic produces TTM EPS and P/E for the ISM gate. Dropping it before a port leaves ISM with annual EPS only, which gave a different sign for PEP on 2026-12-02.
+- **Fundamentals without FMP.** `scripts/edgar_eps.py` now produces rocket's TTM EPS and P/E from EDGAR and Yahoo. Annual EPS alone gives the wrong sign for PEP (FY -13.7%, TTM +51.1%), so the ISM gate must use the `ttm` block.
 - **Whale repo location.** Whale lives at `github.com/jesuisjony/whale`.
 
 ## Suggested sequence
@@ -69,7 +70,7 @@ Each step ends with a check before the next starts.
 	- Post-FOMC council: `fomc_day.py` gate.
 	- Check: a week of runs with the same output and fewer LLM turns on quiet days.
 3. **Create one levels file** for Phillip and Porto and switch their close checks to `zones.py | snapshot_diff.py`. Check: two weeks with no missed or duplicate alerts against the old routines.
-4. **Port ISM** (report parser with rocket's HTML fixtures, TTM EPS from EDGAR, `industry_exposure.json`). Run it next to `rocket ism` for the next two releases, Manufacturing and Services. Check: same classes and levels for every name.
+4. **Port ISM.** The port (`ism_report.py`, TTM in `edgar_eps.py`, `ism_run.py`, `config/industry_exposure.json`) is done. Offline, it reproduces the 2026-12-02 classes and levels. Next, run `python3 scripts/ism_run.py` next to `rocket ism` for the next two releases, Manufacturing and Services. Check: same classes and levels for every name. Then the ISM bot switches.
 5. **Port Nancy's disclosures** (House Clerk index, OGE index, Open Cabinet export, FMP latest diff). Run it next to `rocket disclosures` for two weeks. Check: the same new filings each day.
 6. **Move `listings/`** to Lee's repo or next to whale, with its tests.
 7. **Archive rocket** on GitHub (Jhonny's action, read-only, not deleted). Keep the Hugging Face dataset. Tell Cat and Refa. Remove `/workspace/rocket-src` from routines.

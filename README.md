@@ -24,6 +24,8 @@ docs/
   other.md                 Porto · Crypto, post-FOMC council
   rocket-deprecation.md    what moves, what stays, what to drop
 scripts/                   read-only fetchers and checks (see scripts/README.md)
+config/
+  industry_exposure.json   ISM industry -> reviewed issuers (copied from rocket)
 ```
 
 ## How bots use pana
@@ -63,7 +65,7 @@ out=$(python3 scripts/zones.py ~/.pana/levels.json --mode close --alerts-only \
 | Cava | Cava · Macro fact-check | daily brief, about 10:30 | UNVERIFIED | `fred_series`, `yahoo_closes`, `crypto_derivs` |
 | Nancy | Nancy | weekdays 8:45 to 9:00 | yes, `rocket disclosures` | `snapshot_diff` |
 | Traditional portfolio | Porto · Traditional, Phillip · Stock timing | Porto 11:45 and 17:45 daily. Phillip 11:07, 14:07, 17:58 and 18:07 weekdays | not observed | `zones`, `yahoo_closes`, `fred_series`, `snapshot_diff` |
-| ISM | ISM · ISM stock filter | monthly, after each ISM release | yes, `rocket ism` | `ism_levels`, `edgar_eps`, `yahoo_closes`, `zones` |
+| ISM | ISM · ISM stock filter | monthly, after each ISM release | yes, `rocket ism` (pana port `ism_run` ready, not switched) | `ism_run`, `ism_report`, `ism_levels`, `edgar_eps`, `yahoo_closes`, `zones` |
 | Perps | Perps (UNVERIFIED chat name) | daily, about 01:15, no Saturday run | not observed | `crypto_derivs`, `fred_series` |
 | Fomo | Fomo (UNVERIFIED chat name) | event-driven Cloudflare Worker | no | none |
 | Lee | Lee | event-driven CoinSentry webhook | `listings/` UNVERIFIED | `listing_markets` |

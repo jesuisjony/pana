@@ -3,8 +3,8 @@
 
 Ports the technical half of rocket's ISM classifier (rocket/candidates.py
 _ism_support_entry and providers/equity_history.py). The fundamentals gate
-(EPS growth >= 0 and 0 < P/E TTM <= 40) is NOT here; rocket computed it from
-TTM EPS, which scripts/edgar_eps.py does not reproduce.
+(EPS growth >= 0 and 0 < P/E TTM <= 40) is NOT here; scripts/ism_run.py applies
+it with TTM EPS from scripts/edgar_eps.py before using these levels.
 
   support      lowest of the 20 completed closes before the assessed close
   unit         simple 14-bar ATR before the assessed close, clamped to
@@ -72,6 +72,16 @@ def levels(bars: list[dict]) -> dict:
     }
 
 
+def bars_as_of(payload: dict, as_of: str | None) -> list[dict]:
+    """Completed bars from a Yahoo chart payload, ending on the as_of session when given."""
+    _, _, bars = completed_bars(payload, time.time())
+    if as_of:
+        bars = [b for b in bars if b["date"] <= as_of]
+        if not bars or bars[-1]["date"] != as_of:
+            raise ValueError(f"no completed session on {as_of}")
+    return bars
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tickers", nargs="+")
@@ -81,13 +91,7 @@ def main(argv=None) -> int:
     out, unavailable = {}, {}
     for t in (x.upper() for x in args.tickers):
         try:
-            payload = http_json(CHART_URL.format(host="query2", sym=t, rng="6mo"))
-            _, _, bars = completed_bars(payload, time.time())
-            if args.as_of:
-                bars = [b for b in bars if b["date"] <= args.as_of]
-                if not bars or bars[-1]["date"] != args.as_of:
-                    raise ValueError(f"no completed session on {args.as_of}")
-            out[t] = levels(bars)
+            out[t] = levels(bars_as_of(http_json(CHART_URL.format(host="query2", sym=t, rng="6mo")), args.as_of))
         except ValueError as exc:
             unavailable[t] = str(exc)
         except (Upstream, KeyError, IndexError, TypeError) as exc:
