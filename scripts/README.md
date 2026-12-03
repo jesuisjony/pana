@@ -4,7 +4,8 @@ These are small, read-only helpers for the recurring data work bots do. They use
 
 ## Contract
 
-- Output is JSON on stdout.
+- Output is JSON on stdout. `levels.py show --table` is the one text view.
+- `levels.py` is the only script that writes, and it writes only the local levels file.
 - Exit code `0` means OK. `1` means bad arguments or a bad input file. `2` means an upstream source failed. A failed source is listed under `unavailable`, never dropped silently.
 - `PANA_USER_AGENT` overrides the default User-Agent. FRED drops browser-like agents, and SEC rejects some strings.
 - Run every script from the repo root as `python3 scripts/<name>.py --help`.
@@ -16,6 +17,7 @@ These are small, read-only helpers for the recurring data work bots do. They use
 | `fred_series.py` | latest value and change for FRED series (default macro tape) | Cava, Porto, Perps | `providers/fred.py` (CSV path) |
 | `yahoo_closes.py` | completed daily closes, prior close, live price, session state | Phillip, Porto, ISM, Cava | `providers/quotes.py`, `equity_history.py` |
 | `zones.py` | buy zones in thirds, `BUY_THIRD`, `BUY_CLOSE`, `TRIM` and `STOP` alerts | Phillip, Porto | `workflows/watch.py` idea plus Jhonny's 2026-11-23 rules |
+| `levels.py` | the shared levels file `zones.py` reads: `validate`, `show`, `set`, `remove`, `merge-ism` from `ism_run.py` output; levels only, atomic writes with a `.bak` | Porto (writes), ISM (`merge-ism`), Phillip (reads) | none (new) |
 | `ism_levels.py` | ISM support band, buy-close and invalidation | ISM, Phillip | `candidates.py` ISM entry |
 | `edgar_eps.py` | annual diluted EPS, TTM EPS and TTM YoY growth from SEC companyfacts, P/E TTM with `--price` | ISM | `providers/edgar.py` (EPS part) |
 | `ism_report.py` | ISM Manufacturing and Services headline PMI and industry rankings, labeled by source | ISM | `providers/ism.py` |
@@ -32,9 +34,11 @@ These are small, read-only helpers for the recurring data work bots do. They use
 python3 -m unittest discover -s scripts/tests -v
 ```
 
-There are 60 offline tests. They need no network. On 2026-12-03 all 60 passed. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
+There are 67 offline tests. They need no network. On 2026-12-03 all 67 passed. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
 
 The ISM tests replay rocket's 2026-12-02 run from `fixtures/ism/`. The fixtures are the recorded PR Newswire releases (trimmed to the title, headings and release body), SEC companyfacts with only the EPS tags, the last 45 Yahoo bars per name, and the run's prices and expected results. Two more mutations were caught: a P/E cap of 30 instead of 40, and quarter growth used in place of TTM growth.
+
+The levels tests merge the replayed ISM run into a fresh levels file. The six Dec 2 `WATCH` names land with ISM's zones, buy-close lines and invalidations to the cent, and Porto's `trims` and `capped` survive. `zones.py` then runs on that file with `--prices`. Three mutations were caught: dropping `trims` on merge, skipping the `.bak` copy, and accepting a zone with low above high.
 
 The disclosures tests replay the 2026-12-03 House, OGE and Open Cabinet responses from `fixtures/disclosures/`. Open Cabinet is cut to 149 of its 32,479 rows, with every 278-T kept. The expected values in `rocket-expected.json` come from rocket's own providers on the same files, in four cases: as recorded, stale export, a 278-T missing, and an export older than the posting. FMP latest uses Nancy's public 2026-12-02 and 12-03 pulls. Four more mutations were caught:
 - any tier counted as stock
