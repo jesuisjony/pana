@@ -18,6 +18,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(SCRIPTS))
 
 import crypto_derivs  # noqa: E402
+import disclosures  # noqa: E402
 import edgar_eps  # noqa: E402
 import fomc_day  # noqa: E402
 import fred_series  # noqa: E402
@@ -477,11 +478,175 @@ class Fomc(unittest.TestCase):
         self.assertFalse(fomc_day.check(self.meetings, "2025-08-22")["is_decision_day"])
 
 
+class Disclosures(unittest.TestCase):
+    """Replays the 2026-12-03 House, OGE and Open Cabinet responses (Open Cabinet sliced to
+    149 of 32,479 rows, every 278-T kept). rocket-expected.json is rocket's own providers on
+    the same files, per scenario. FMP latest is Nancy's public 2026-12-02 and 12-03 pulls."""
+
+    DIR = FIXTURES / "disclosures"
+    NOW = "2026-12-03T16:00:00+00:00"
+    STALE_NOW = "2026-12-18T16:00:00+00:00"
+    DROPPED = "Donald-J-Trump-11.01.2026-278T"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.expected = json.loads((cls.DIR / "rocket-expected.json").read_text())
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.seen = self.tmp / "seen.json"
+
+    def fixtures(self, drop=(), payload=None, fmp_from=None):
+        folder = self.tmp / f"fx{len(list(self.tmp.iterdir()))}"
+        folder.mkdir()
+        for f in self.DIR.iterdir():
+            if f.is_file() and f.name not in drop:
+                (folder / f.name).write_bytes(f.read_bytes())
+        if payload is not None:
+            (folder / "open-cabinet.json").write_text(json.dumps(payload))
+        for f in (fmp_from.iterdir() if fmp_from else ()):
+            (folder / f.name).write_bytes(f.read_bytes())
+        return folder
+
+    def scan(self, folder=None, *args, now=NOW, fmp_key=None):
+        env = {k: v for k, v in os.environ.items() if k != "FMP_API_KEY"}
+        if fmp_key:
+            env["FMP_API_KEY"] = fmp_key
+        p = subprocess.run([sys.executable, str(SCRIPTS / "disclosures.py"), "--fixtures", str(folder or self.DIR),
+                            "--now", now, "--seen", str(self.seen), *args],
+                           capture_output=True, text=True, timeout=60, env=env)
+        return p.returncode, json.loads(p.stdout) if p.stdout else None
+
+    def without_dropped_document(self):
+        payload = json.loads((self.DIR / "open-cabinet.json").read_text())
+        trump = payload["officials"][-1]
+        trump["transactions"] = [t for t in trump["transactions"] if self.DROPPED not in t["sourceUrl"]]
+        trump["transactionCount"] = len(trump["transactions"])
+        return payload
+
+    def assert_matches_rocket(self, out, scenario):
+        want = self.expected[scenario]
+        cov = out["open_cabinet"]["coverage"]
+        self.assertEqual(sorted(f["source_url"] for f in out["house"]["filings"]), want["house_urls"])
+        self.assertEqual(sorted([f["source_url"], f["index_added_at"]] for f in out["oge"]["filings"]), want["oge"])
+        self.assertEqual(out["provider_status"]["open_cabinet"]["status"], want["open_cabinet_status"])
+        self.assertEqual((cov["exported_at"], cov["status"], cov["export_lag_days"]),
+                         (want["exported_at"], want["coverage_status"], want["export_lag_days"]))
+        self.assertEqual(sorted(r["source_url"] for r in cov["uncovered_filings"]), want["uncovered"])
+        self.assertEqual(sorted({r["status"] for r in cov["uncovered_filings"]}), want["uncovered_status"])
+        self.assertEqual(out["open_cabinet"]["transaction_records"], want["transaction_records"])
+        self.assertEqual(out["open_cabinet"]["common_stock_records"], want["eligible_records"])
+
+    def test_parsers_on_recorded_pages(self):
+        self.assertEqual(disclosures.discover_oge_api_url((self.DIR / "oge-index.html").read_text()),
+                         "https://extapps2.oge.gov/201/Presiden.nsf/API.xsp/v3/rest")
+        rows = disclosures.parse_house_results((self.DIR / "house-2026.html").read_text(), "Nancy Pelosi", 2026)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[0]["subject"], "Pelosi, Hon.. Nancy")
+        self.assertTrue(all(r["source_url"].startswith("https://disclosures-clerk.house.gov/public_disc/") for r in rows))
+        with self.assertRaises(disclosures.SourceError):
+            disclosures.parse_house_results("<html>maintenance</html>", "Nancy Pelosi", 2026)
+        page = disclosures.oge_page((self.DIR / "oge-page-0.json").read_bytes())
+        self.assertEqual(len(disclosures.parse_oge_rows(page, "Donald Trump")), 24)
+        page["data"][0]["name"] = "Someone, Else"
+        with self.assertRaises(disclosures.SourceError) as err:
+            disclosures.parse_oge_rows(page, "Donald Trump")
+        self.assertEqual(err.exception.reason, "oge_subject_filter_ignored")
+
+    def test_first_run_matches_rocket_and_second_run_is_quiet(self):
+        code, first = self.scan()
+        self.assertEqual(code, 0)
+        self.assert_matches_rocket(first, "base")
+        self.assertEqual((first["research_result"], first["operational"]), ("NEW_RECORDS", "HEALTHY"))
+        self.assertEqual(first["new_counts"], {"house": 15, "oge": 24, "open_cabinet_documents": 22})
+        code, second = self.scan()
+        self.assertEqual(code, 0)
+        self.assertEqual((second["research_result"], second["operational"]), ("NO_NEW_RECORDS", "HEALTHY"))
+        self.assertEqual(second["new_counts"], {"house": 0, "oge": 0, "open_cabinet_documents": 0})
+
+    def test_missing_fmp_key_is_optional(self):
+        code, out = self.scan()
+        self.assertEqual(code, 0)
+        self.assertEqual(out["provider_status"]["fmp_latest"],
+                         {"status": "UNAVAILABLE", "failure_kind": "NotConfigured", "family": "secondary", "optional": True})
+        self.assertNotIn("fmp_latest", out["new_counts"])
+
+    def test_fmp_latest_new_vs_yesterday_and_rate_limit(self):
+        self.scan(self.fixtures(drop=("fmp-house-latest.json", "fmp-senate-latest.json"),
+                                fmp_from=self.DIR / "fmp-2026-12-02"), fmp_key="test-key")
+        code, out = self.scan(fmp_key="test-key")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["provider_status"]["fmp_latest"]["rows"], 50)
+        self.assertEqual(out["new_counts"]["fmp_latest"], 34)  # distinct keys absent on 12-02: 25 house, 9 senate
+        self.assertNotIn("test-key", json.dumps(out))
+        bonds = [r for r in out["fmp_latest"]["rows"] if r["asset_type"] in ("Corporate Bond", "Municipal Security")]
+        self.assertTrue(bonds and not any(r["is_stock"] for r in bonds))
+        limited = self.fixtures()
+        (limited / "fmp-house-latest.json").write_bytes((self.DIR / "fmp-limit-reach.json").read_bytes())
+        before = json.loads(self.seen.read_text())["fmp_latest"]
+        code, out = self.scan(limited, fmp_key="test-key")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["provider_status"]["fmp_latest"]["failure_kind"], "RateLimit")
+        self.assertEqual(json.loads(self.seen.read_text())["fmp_latest"], before)
+
+    def test_stale_export_is_oc_stale_and_does_not_fail(self):
+        code, out = self.scan(now=self.STALE_NOW)
+        self.assertEqual(code, 0)
+        self.assert_matches_rocket(out, "stale")
+        self.assertEqual(out["operational"], "HEALTHY")
+        self.assertTrue(out["open_cabinet"]["coverage"]["needs_pdf_read"])
+        self.assertEqual(out["open_cabinet"]["new_documents"], [])
+
+    def test_missing_document_rows_and_lagging_export(self):
+        code, out = self.scan(self.fixtures(payload=self.without_dropped_document()), "--dry-run")
+        self.assertEqual(code, 0)
+        self.assert_matches_rocket(out, "missing")
+        lagging = self.without_dropped_document()
+        lagging["exportedAt"] = "2026-11-18T12:00:00.000Z"
+        code, out = self.scan(self.fixtures(payload=lagging), "--dry-run")
+        self.assertEqual(code, 0)
+        self.assert_matches_rocket(out, "lagging")
+
+    def test_bonds_funds_and_notes_are_never_common_stock(self):
+        self.assertEqual(disclosures.instrument_class(
+            {"description": "B/E PTC 5.00 % Due 2030", "instrumentType": None, "resolvedTicker": None}), "municipal_bond")
+        self.assertEqual(disclosures.instrument_class(
+            {"description": "PTC INC", "instrumentType": None, "resolvedTicker": None}), "unresolved")
+        self.assertEqual(disclosures.instrument_class(
+            {"description": "AES CORP", "instrumentType": "common_stock", "resolvedTicker": "AES",
+             "resolutionTier": "T1 name unconfirmed", "verificationState": "checked"}), "common_stock_needs_review")
+        _, out = self.scan()
+        classes = {}
+        for doc in out["open_cabinet"]["new_documents"]:
+            for cls, types in doc["by_class"].items():
+                classes[cls] = classes.get(cls, 0) + sum(types.values())
+            for buy in doc["common_stock_purchases"]:
+                self.assertRegex(buy["ticker"], r"^[A-Z][A-Z0-9.\-]{0,9}$")
+        self.assertEqual(classes["common_stock"], 19)
+        for kind in ("municipal_bond", "corporate_note", "etf", "mutual_fund", "treasury"):
+            self.assertIn(kind, classes)
+
+    def test_official_outage_exits_2_and_keeps_seen_state(self):
+        self.scan()
+        before = json.loads(self.seen.read_text())["oge"]
+        code, out = self.scan(self.fixtures(drop=("oge-index.html",)))
+        self.assertEqual(code, 2)
+        self.assertEqual((out["research_result"], out["operational"]), ("PROVIDER_FAILURE", "PARTIAL"))
+        self.assertEqual(out["provider_status"]["oge"], {"status": "UNAVAILABLE", "reason": "fixture_missing", "family": "official"})
+        self.assertEqual(json.loads(self.seen.read_text())["oge"], before)
+        code, out = self.scan()
+        self.assertEqual((code, out["research_result"]), (0, "NO_NEW_RECORDS"))
+
+    def test_unknown_person_is_bad_input(self):
+        code, out = self.scan(None, "--person", "Someone Else")
+        self.assertEqual((code, out), (1, None))
+
+
 class HelpFlags(unittest.TestCase):
     def test_every_script_has_help(self):
         for s in ("fred_series.py", "yahoo_closes.py", "zones.py", "crypto_derivs.py",
                   "edgar_eps.py", "fomc_day.py", "snapshot_diff.py", "listing_markets.py", "ism_levels.py",
-                  "ism_report.py", "ism_run.py"):
+                  "ism_report.py", "ism_run.py", "disclosures.py"):
             p = run(s, "--help")
             self.assertEqual(p.returncode, 0, s)
             self.assertIn("usage", p.stdout, s)
