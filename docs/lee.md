@@ -55,4 +55,4 @@ Catch new coin listings on exchanges early and find a strategy that profits from
 | Rocket piece | Decision |
 |---|---|
 | `listings/` (TypeScript, Node 22, `pg`, `zod`): alert-to-token match, watchlist refresh into a Postgres `verified_tokens` table, pair maps, chain fee ranks, Hyperliquid attach, dry-run whale swap handoff that refuses `WHALE_LIVE=true` | **Move** out of rocket into Lee's own repo or next to whale. It is not Python and doesn't fit pana's stdlib scripts. The live notifier doesn't appear to use it (UNVERIFIED). Keep its tests (`listings/test/*.test.ts`) and the `WHALE_LIVE` refusal. |
-| Whale link in rocket's README (`github.com/jhonnyisaacc/whale`) | Outdated. Cat says whale now lives at `github.com/jesuisjony/whale`. |
+| Whale repo location | Whale lives at `github.com/jesuisjony/whale`. |
