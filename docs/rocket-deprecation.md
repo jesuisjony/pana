@@ -55,7 +55,7 @@ These pieces have no current user. Stop maintaining them. Leave the code in the 
 - **Shared env file.** The research env on the box sets `ROCKET_*` and `NAVE_*` names that point at missing files. Nancy unsets them per run. Clean them up only after Nancy stops calling rocket. Other bots may source the same file.
 - **ISM run location.** ISM has run rocket on a VPS, on two Macs and on the shared box. A port must run on the box with no extra installs.
 - **Fundamentals without FMP.** Only rocket's EDGAR quarterly logic produces TTM EPS and P/E for the ISM gate. Dropping it before a port leaves ISM with annual EPS only, which gave a different sign for PEP on 2026-12-02.
-- **Stale links.** Rocket's README points whale at `github.com/jhonnyisaacc/whale`. Cat says whale moved to `github.com/jesuisjony/whale`.
+- **Whale repo location.** Whale lives at `github.com/jesuisjony/whale`.
 
 ## Suggested sequence
 
