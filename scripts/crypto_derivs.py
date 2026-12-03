@@ -17,8 +17,9 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from functools import partial
 
-from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, http_json, now_iso
+from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, gather, http_json, now_iso, unwrap
 
 SPOT = "https://data-api.binance.vision/api/v3"
 FAPI = "https://fapi.binance.com"
@@ -80,29 +81,35 @@ def main(argv=None) -> int:
         except (Upstream, KeyError, IndexError, TypeError, ValueError) as exc:
             unavailable[name] = str(exc)
 
+    r_spot, r_klines, r_p, r_oi, r_hist, r_ls, r_hl = gather([
+        partial(http_json, f"{SPOT}/ticker/24hr?symbol={sym}"),
+        partial(http_json, f"{SPOT}/klines?symbol={sym}&interval=1d&limit={args.closes + 1}"),
+        partial(http_json, f"{FAPI}/fapi/v1/premiumIndex?symbol={sym}"),
+        partial(http_json, f"{FAPI}/fapi/v1/openInterest?symbol={sym}"),
+        partial(http_json, f"{FAPI}/futures/data/openInterestHist?symbol={sym}&period=1d&limit=10"),
+        partial(http_json, f"{FAPI}/futures/data/globalLongShortAccountRatio?symbol={sym}&period=1h&limit=1"),
+        partial(http_json, HL_INFO, data=json.dumps({"type": "metaAndAssetCtxs"}).encode(),
+                headers={"Content-Type": "application/json"}),
+    ])
+
     def spot():
-        d = http_json(f"{SPOT}/ticker/24hr?symbol={sym}")
+        d = unwrap(r_spot)
         return {"price": _f(d["lastPrice"]), "high_24h": _f(d["highPrice"]),
                 "low_24h": _f(d["lowPrice"]), "change_24h_pct": _f(d["priceChangePercent"])}
 
     def closes():
-        rows = parse_klines(http_json(f"{SPOT}/klines?symbol={sym}&interval=1d&limit={args.closes + 1}"))
+        rows = parse_klines(unwrap(r_klines))
         return rows[:-1]  # last kline is today's open candle
 
     def binance_perp():
-        p = http_json(f"{FAPI}/fapi/v1/premiumIndex?symbol={sym}")
-        oi = http_json(f"{FAPI}/fapi/v1/openInterest?symbol={sym}")
-        hist = http_json(f"{FAPI}/futures/data/openInterestHist?symbol={sym}&period=1d&limit=10")
-        ls = http_json(f"{FAPI}/futures/data/globalLongShortAccountRatio?symbol={sym}&period=1h&limit=1")
+        p, oi, hist, ls = (unwrap(r) for r in (r_p, r_oi, r_hist, r_ls))
         return {"mark": _f(p["markPrice"]), "funding_8h": _f(p["lastFundingRate"]),
                 "open_interest_coins": _f(oi["openInterest"]),
                 "open_interest_1d_history": [round(_f(h["sumOpenInterest"])) for h in hist],
                 "long_short_account_ratio": _f(ls[0]["longShortRatio"]) if ls else None}
 
     def hyperliquid():
-        payload = http_json(HL_INFO, data=json.dumps({"type": "metaAndAssetCtxs"}).encode(),
-                            headers={"Content-Type": "application/json"})
-        return parse_hl(payload, args.coin.upper())
+        return parse_hl(unwrap(r_hl), args.coin.upper())
 
     section("spot", spot)
     section("daily_closes_utc", closes)
