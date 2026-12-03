@@ -14,9 +14,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 EXIT_OK, EXIT_INPUT, EXIT_UPSTREAM = 0, 1, 2
+# Enough for one listing_markets run on 4 coins (21 requests) in a single wave.
+MAX_WORKERS = 24
 # FRED drops browser-like agents and SEC rejects some strings; this one works for all
 # sources used here (tested 2026-12-03). Override with PANA_USER_AGENT.
 DEFAULT_UA = "pana-research bot"
@@ -62,6 +65,26 @@ def http_json(url: str, **kw):
         return json.loads(raw)
     except ValueError as exc:
         raise Upstream(f"{url.split('?')[0]}: invalid JSON") from exc
+
+
+def gather(calls: list) -> list:
+    """Run zero-arg callables concurrently. Returns their results in input order;
+    a call that raised leaves its exception in its slot instead of failing the batch."""
+    def run(call):
+        try:
+            return call()
+        except Exception as exc:
+            return exc
+
+    with ThreadPoolExecutor(min(len(calls), MAX_WORKERS) or 1) as pool:
+        return list(pool.map(run, calls))
+
+
+def unwrap(result):
+    """Return a gather() result, or raise the exception it holds."""
+    if isinstance(result, Exception):
+        raise result
+    return result
 
 
 def emit(payload) -> None:

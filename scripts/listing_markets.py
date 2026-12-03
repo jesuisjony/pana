@@ -17,8 +17,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import partial
 
-from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, http_json, now_iso
+from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, gather, http_json, now_iso, unwrap
 from crypto_derivs import HL_INFO, parse_hl
 
 SPOT = "https://data-api.binance.vision/api/v3/ticker/price?symbol={}"
@@ -35,13 +36,10 @@ def price_or_absent(url: str, field: str) -> float | None:
         raise
 
 
-def markets(coin: str, hl_payload) -> dict:
-    spot = {}
-    for quote in SPOT_QUOTES:
-        px = price_or_absent(SPOT.format(coin + quote), "price")
-        if px is not None:
-            spot[coin + quote] = px
-    perp = price_or_absent(PERP.format(coin + "USDT"), "markPrice")
+def markets(coin: str, prices: list, hl_payload) -> dict:
+    """Pure: prices = price_or_absent() results for SPOT_QUOTES, then the USDT-M perp."""
+    spot = {coin + q: px for q, px in zip(SPOT_QUOTES, prices) if px is not None}
+    perp = prices[len(SPOT_QUOTES)]
     hl = parse_hl(hl_payload, coin) if hl_payload else None
     return {
         "binance_spot": spot,
@@ -51,22 +49,31 @@ def markets(coin: str, hl_payload) -> dict:
     }
 
 
+def lookups(coin: str) -> list:
+    return [partial(price_or_absent, SPOT.format(coin + q), "price") for q in SPOT_QUOTES] + \
+        [partial(price_or_absent, PERP.format(coin + "USDT"), "markPrice")]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("coins", nargs="+")
     args = ap.parse_args(argv)
 
+    coins = [c.upper() for c in args.coins]
+    hl, *prices = gather([partial(http_json, HL_INFO, data=json.dumps({"type": "metaAndAssetCtxs"}).encode(),
+                                  headers={"Content-Type": "application/json"})]
+                         + [call for coin in coins for call in lookups(coin)])
     unavailable = {}
     try:
-        hl_payload = http_json(HL_INFO, data=json.dumps({"type": "metaAndAssetCtxs"}).encode(),
-                               headers={"Content-Type": "application/json"})
+        hl_payload = unwrap(hl)
     except Upstream as exc:
         hl_payload, unavailable["hyperliquid"] = None, str(exc)
 
     out = {}
-    for coin in (c.upper() for c in args.coins):
+    n = len(SPOT_QUOTES) + 1
+    for i, coin in enumerate(coins):
         try:
-            out[coin] = markets(coin, hl_payload)
+            out[coin] = markets(coin, [unwrap(r) for r in prices[i * n:(i + 1) * n]], hl_payload)
         except Upstream as exc:
             unavailable[coin] = str(exc)
     emit({"retrieved_at": now_iso(), "markets": out, "unavailable": unavailable})

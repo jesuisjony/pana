@@ -1,10 +1,14 @@
 """Offline tests for pana scripts. Run: python3 -m unittest discover -s scripts/tests -v"""
 
+import contextlib
+import functools
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,7 +23,7 @@ import fred_series  # noqa: E402
 import ism_levels  # noqa: E402
 import listing_markets  # noqa: E402
 import snapshot_diff  # noqa: E402
-from _common import Upstream  # noqa: E402
+from _common import Upstream, gather, unwrap  # noqa: E402
 import yahoo_closes  # noqa: E402
 import zones  # noqa: E402
 
@@ -186,32 +190,77 @@ class IsmLevels(unittest.TestCase):
 class ListingMarkets(unittest.TestCase):
     """FIGHT on Dec 3: no Binance spot, USDT-M perp trading, no Hyperliquid perp."""
 
-    def fake(self, status_for_missing):
+    def run_main(self, status_for_missing):
         def http_json(url, **kw):
+            if url == listing_markets.HL_INFO:
+                return [{"universe": []}, []]
             if "premiumIndex" in url and "FIGHTUSDT" in url:
                 return {"markPrice": "0.0265"}
             raise Upstream("x", status_for_missing)
-        return http_json
-
-    def test_invalid_symbol_is_absent(self):
         orig = listing_markets.http_json
-        listing_markets.http_json = self.fake(400)
+        listing_markets.http_json = http_json
+        buf = io.StringIO()
         try:
-            m = listing_markets.markets("FIGHT", [{"universe": []}, []])
+            with contextlib.redirect_stdout(buf):
+                code = listing_markets.main(["fight"])
         finally:
             listing_markets.http_json = orig
+        return code, json.loads(buf.getvalue())
+
+    def test_invalid_symbol_is_absent(self):
+        code, out = self.run_main(400)
+        m = out["markets"]["FIGHT"]
+        self.assertEqual(code, 0)
+        self.assertEqual(out["unavailable"], {})
         self.assertEqual(m["binance_spot"], {})
         self.assertEqual(m["binance_usdtm_perp"]["mark"], 0.0265)
         self.assertEqual(m["shortable_on"], ["binance_perp"])
 
     def test_outage_is_not_absent(self):
-        orig = listing_markets.http_json
-        listing_markets.http_json = self.fake(503)
+        code, out = self.run_main(503)
+        self.assertEqual(code, 2)
+        self.assertNotIn("FIGHT", out["markets"])
+        self.assertIn("FIGHT", out["unavailable"])
+
+
+class Gather(unittest.TestCase):
+    def test_order_is_input_order_not_finish_order(self):
+        def slow(i):
+            time.sleep(0.05 * (3 - i))
+            return i
+        self.assertEqual(gather([functools.partial(slow, i) for i in range(4)]), [0, 1, 2, 3])
+
+    def test_one_failure_keeps_the_others(self):
+        def boom():
+            raise Upstream("down", 503)
+        res = gather([lambda: "a", boom, lambda: "c"])
+        self.assertEqual([res[0], res[2]], ["a", "c"])
+        with self.assertRaises(Upstream):
+            unwrap(res[1])
+
+    def test_calls_overlap(self):
+        t = time.perf_counter()
+        gather([functools.partial(time.sleep, 0.2)] * 21)
+        self.assertLess(time.perf_counter() - t, 1.0)
+
+    def test_fred_failed_series_is_unavailable_and_others_survive(self):
+        def http_get(url, **kw):
+            if "BAD" in url:
+                raise Upstream("x", 503)
+            return b"DATE,X\n2026-12-01,4.0\n2026-12-02,4.1\n"
+        orig = fred_series.http_get
+        fred_series.http_get = http_get
+        buf = io.StringIO()
         try:
-            with self.assertRaises(Upstream):
-                listing_markets.markets("FIGHT", None)
+            with contextlib.redirect_stdout(buf):
+                code = fred_series.main(["DGS10", "BAD", "DGS2"])
         finally:
-            listing_markets.http_json = orig
+            fred_series.http_get = orig
+        out = json.loads(buf.getvalue())
+        self.assertEqual(code, 2)
+        self.assertEqual(list(out["series"]), ["DGS10", "DGS2"])
+        self.assertEqual(out["series"]["DGS2"]["value"], 4.1)
+        self.assertEqual(list(out["unavailable"]), ["BAD"])
 
 
 class Edgar(unittest.TestCase):

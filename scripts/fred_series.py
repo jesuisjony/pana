@@ -15,8 +15,9 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from functools import partial
 
-from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, http_get, now_iso
+from _common import EXIT_OK, EXIT_UPSTREAM, Upstream, emit, gather, http_get, now_iso, unwrap
 
 CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
 
@@ -72,9 +73,10 @@ def main(argv=None) -> int:
 
     ids = args.series or list(DEFAULT_SERIES)
     result, unavailable = {}, {}
-    for sid in ids:
+    bodies = gather([partial(http_get, CSV_URL.format(sid), timeout=args.timeout) for sid in ids])
+    for sid, body in zip(ids, bodies):
         try:
-            text = http_get(CSV_URL.format(sid), timeout=args.timeout).decode("utf-8", "replace")
+            text = unwrap(body).decode("utf-8", "replace")
             result[sid] = summarize(parse_csv(text), args.history)
             if sid in DEFAULT_SERIES:
                 result[sid]["label"] = DEFAULT_SERIES[sid]
