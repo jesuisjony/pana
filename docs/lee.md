@@ -2,13 +2,13 @@
 
 ## Goal
 
-Catch new coin listings on exchanges early and find a strategy that profits from them. Jhonny wants listings tracked on all exchanges (2026-11-18). Today Lee notifies only. Any strategy starts as paper trading.
+Catch new coin listings on exchanges early and find a strategy that profits from them. Jhonny wants listings tracked on all exchanges (2026-11-18). The CoinSentry routine still notifies only. The KRW-listing perp short runs in `lee-listings` (paper ledger, testnet by default).
 
 ## Desired behavior
 
 - One alert per listing event (announcement, then go-live), sent within seconds. The alert says where the coin already trades: Binance spot, Binance USDT-M perp or Hyperliquid perp.
 - One finished strategy playbook covering what to trade per exchange and event type, entries, exits, sizing, risk, and go-live rules.
-- No live trade until Jhonny approves a playbook and the execution path exists.
+- The KRW-listing perp short is built in `lee-listings` (see below). Mainnet stays off unless the go-live gates are met and `LISTINGS_LIVE=true`.
 
 ## How it runs today
 
@@ -23,19 +23,15 @@ Catch new coin listings on exchanges early and find a strategy that profits from
 - **Research:**
 	- The `coins` research repo (`docs/FINAL_REPORT.md`) and `/workspace/listing-study/`.
 	- The earlier verdict: a fast long is infeasible, because CoinSentry lags the exchange by 16 to 99 seconds.
-	- The only candidate is a short after an Upbit KRW listing. Paper trade it for 4 to 8 weeks. Go live only if the median return is at least 2.9% and the win rate at least 56%, after fees and funding.
+	- The only candidate is a short after an Upbit KRW listing. It now runs in `lee-listings` (see below), not in pana and not through whale.
 	- Task LEE-1 "Final listing strategy playbook" was in progress on 2026-12-03.
-- **Execution path (Cat's answer on 2026-12-03):**
-	- The `whale` wallet supports EVM, Solana, Hyperliquid (spot and perps) and BTC.
-	- Its orders are market-style swaps with a slippage cap. Hyperliquid perps are its only way to short. It has no limit, stop or OCO orders, and no Binance or other CEX.
-	- Dry-run is the default.
-	- Cat estimates 5 to 7 days of work to paper trade on Hyperliquid, and 3 to 5 more days for Binance.
+- **KRW-listing perp short (`lee-listings`):** Lee's KRW-listing perp short runs as its own service in a separate local repo, `lee-listings`, not in pana. It has a paper ledger, a long-running `listings watch` daemon that detects the first KRW trade and enters on Binance without a bot turn, and a Binance USDⓈ-M futures executor that defaults to testnet and stays off for mainnet unless `LISTINGS_LIVE=true`. Go-live gates: n ≥ 20, median net ≥ 2.9%, win rate ≥ 56%, median excluding the best trade > 0, no event > 40% of profit. No whale integration.
 
 ## Rules set by Jhonny
 
 - Track listings on all exchanges (2026-11-18).
-- Notify only while testing. No trades.
-- Build nothing for execution until Jhonny has seen the playbook (relayed by Lee to Cat, 2026-12-03).
+- The CoinSentry webhook routine stays notify-only.
+- The KRW-listing perp short lives in `lee-listings`, not in pana, and has no whale integration. Its Binance executor defaults to testnet. Mainnet stays off unless `LISTINGS_LIVE=true` and the go-live gates are met (n ≥ 20, median net ≥ 2.9%, win rate ≥ 56%, median excluding the best trade > 0, no event > 40% of profit).
 - Sizes stay within the wallet caps of about $100 (from the playbook brief; the source of the cap is UNVERIFIED).
 
 ## Scripts
@@ -47,7 +43,7 @@ Catch new coin listings on exchanges early and find a strategy that profits from
 
 - The webhook Worker's code location and D1 schema are UNVERIFIED.
 - The playbook (LEE-1) is not finished. Paste its decision here when Jhonny approves it.
-- An exit design is needed. Whale has no stop orders, so stops and time exits must run in a strategy loop outside whale.
+- An exit design for listings that are not the KRW-listing perp short is still open. That short is handled in `lee-listings`, with no whale integration.
 - `listing_markets.py` doesn't check whether a Binance perp is in a settling or pre-delisting state.
 
 ## Rocket dependencies
