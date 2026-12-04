@@ -906,12 +906,14 @@ class CavaFeed(unittest.TestCase):
 
 class HelpFlags(unittest.TestCase):
     def test_every_script_has_help(self):
-        for s in ("cava_feed.py", "fred_series.py", "yahoo_closes.py", "zones.py", "crypto_derivs.py",
-                  "edgar_eps.py", "fomc_day.py", "snapshot_diff.py", "listing_markets.py", "ism_levels.py",
-                  "ism_report.py", "ism_run.py", "disclosures.py"):
-            p = run(s, "--help")
-            self.assertEqual(p.returncode, 0, s)
-            self.assertIn("usage", p.stdout, s)
+        scripts = sorted(p.name for p in SCRIPTS.glob("*.py") if not p.name.startswith("_"))
+        self.assertIn("levels.py", scripts)
+        self.assertNotIn("_common.py", scripts)
+        for s in scripts:
+            with self.subTest(script=s):
+                p = run(s, "--help")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("usage", p.stdout)
 
 
 if __name__ == "__main__":
