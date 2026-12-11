@@ -21,7 +21,7 @@ Catch new coin listings on exchanges early and find a strategy that profits from
 - **Recent alerts:** MON went live on Binance on 2026-12-02. MEME2 was announced on Upbit, RITUAL went live on Bithumb after Upbit, and FIGHT was announced on Bithumb and then went live on 2026-12-03.
 - **Records:** a Worker with a D1 database stores the alerts. Lee reads them through a `/read` endpoint with a token kept in a file on the box. Never print that token.
 - **Research:**
-	- The `coins` research repo (`docs/FINAL_REPORT.md`) and `/workspace/listing-study/`.
+	- The `lee` repo's research archive (`research/docs/FINAL_REPORT.md`) and `/workspace/listing-study/`.
 	- The earlier verdict: a fast long is infeasible, because CoinSentry lags the exchange by 16 to 99 seconds.
 	- The only candidate is a short after an Upbit KRW listing. It now runs in `lee-listings` (see below), not in pana and not through whale.
 	- Task LEE-1 "Final listing strategy playbook" was in progress on 2026-12-03.
