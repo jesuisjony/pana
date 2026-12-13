@@ -2,17 +2,20 @@
 
 ## Goal
 
-Copy memecoin trades of selected traders on fomo.family, on Solana and Base, with execution through Paybox. Today it shadow-records trades only. Nothing is forwarded to execution.
+Copy memecoin trades of selected traders on fomo.family, on Solana and Base, with execution through [Whale](https://github.com/jesuisjony/whale). Today it shadow-records trades only. Nothing is forwarded to execution.
 
 ## Desired behavior
 
 - Record every trade of the followed traders as a "shadow" row, with the token correctly identified, including cross-chain trades.
 - Forward a trade to execution only after Jhonny turns forwarding on, with the emergency brake and the per-trade caps in place.
+- Execute through Whale, called through its MCP server or client. Run in paper mode first. Run a real-money test only when Jhonny says so for that test.
 - Deploy changes only with Jhonny's direct approval. Every deploy needs a rollback path and tests.
 
 ## How it runs today
 
 State as of 2026-11-18, the newest message in the source tail. Anything after that is UNVERIFIED.
+
+2026-12-13: fomo is its own repo, [jesuisjony/fomo](https://github.com/jesuisjony/fomo), and the execution path is Whale, not Paybox. The fomo README describes `intent.py`, which maps `shadow_trades` rows into Whale MCP `swap` commands with `mode: "paper"` by default. Whether a routine runs it today is UNVERIFIED.
 
 - **Owner bot:** Fomo. The exact chat name is UNVERIFIED. dr eggbot coordinates changes with it.
 - **Runtime:** a Cloudflare Worker named `fomo`, version `v10s7`, deployed 2026-11-18 12:11 ART. It is event-driven and has no schedule.
@@ -20,8 +23,8 @@ State as of 2026-11-18, the newest message in the source tail. Anything after th
 - **Worker settings:** `FORWARD_ENABLED=false`, `EMERGENCY_BRAKE=true`, `PRUNE_ENABLED=false`.
 - **Secret names on the Worker** (values never in pana): `CONFIG_ENC_KEY`, `FB_HELIUS_AUTH_HEADER`, `FB_ROUTINE_WEBHOOK_KEY`, `FB_ROUTINE_WEBHOOK_URL`, `RELAY_API_KEY`. The misspelled `RELAY_APY_KEY` was deleted on 2026-11-18.
 - **Data at the time:** `shadow_trades` had 48 rows and 0 Relay rows.
-- **Code:** `worker.js` and `build_deploy.py` on the box, with dated `.bak` backups and a `rollback-to-<version>.js` script. The `test_v10s` suite includes a test that checks a dummy key never appears in rows or logs. The repo or path is UNVERIFIED.
-- **Paybox:** the Paybox CLI at `/workspace/paybox` (v2.2.0) was reinstalled on 2026-11-18 and can sign. Whether the Worker or a routine calls it today is UNVERIFIED. With forwarding off, no copy trade should run.
+- **Code:** `worker.js` and `build_deploy.py` on the box, with dated `.bak` backups and a `rollback-to-<version>.js` script. The `test_v10s` suite includes a test that checks a dummy key never appears in rows or logs. The source now lives in [jesuisjony/fomo](https://github.com/jesuisjony/fomo). Whether the deployed Worker matches it is UNVERIFIED.
+- **Execution:** strategies call [Whale](https://github.com/jesuisjony/whale) through its MCP server or client. Whale's `swap` is a dry run by default and takes `mode: "paper"` for a simulated fill. Paper mode comes first, and a real-money test runs only when Jhonny says so for that test. With forwarding off, no copy trade should run.
 
 ## Rules set by Jhonny
 
@@ -38,7 +41,7 @@ None in pana. The Worker is its own codebase. A read-only D1 summary (rows per d
 ## Known gaps and TODO
 
 - The source tail ends on 2026-11-18. Current version, row counts, and whether forwarding was ever turned on are all UNVERIFIED.
-- The followed traders, the Base coverage, and the Paybox execution path are undocumented. TODO: the owner bot fills these in.
+- The followed traders, the Base coverage, and how fomo hands trades to Whale are undocumented. TODO: the owner bot fills these in.
 - There is no written go-live bar (minimum sample, slippage and delay assumptions). Rocket research found that delayed follower replay was not profitable (see below).
 
 ## Rocket dependencies
