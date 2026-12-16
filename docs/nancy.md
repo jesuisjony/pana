@@ -62,7 +62,7 @@ Spot stock trades by US politicians that matter to Jhonny. That means Nancy Pelo
 
 ## What the Nancy bot would change
 
-Nancy still runs `rocket disclosures`. Nothing below has been switched. Run both for two weeks first (rocket deprecation step 5).
+Nancy still runs `rocket disclosures`. Nothing below has been switched. Jhonny waived the two-week comparison on 2026-12-03 (rocket deprecation step 5).
 
 1. Load the research env file without printing values, as today. Only `FMP_API_KEY` matters, and it is optional. Without it, the official sources and Open Cabinet still run, and `fmp_latest` shows `UNAVAILABLE` / `NotConfigured` / optional. Don't add paid FMP endpoints.
 2. Drop the unset step. The port reads no `ROCKET_*` or `NAVE_*` variables and has no portfolio or watch check.
@@ -81,7 +81,7 @@ Nancy still runs `rocket disclosures`. Nothing below has been switched. Run both
 	- `NO_NEW_RECORDS` with exit `0` is a healthy quiet day.
 	- `open_cabinet.coverage.status` `OC_STALE` (`needs_pdf_read: true`) is expected and does not fail the run. Read the 278-T PDF in `uncovered_filings` by hand.
 	- Still open the PDF before counting anything as a stock buy. A disclosure is context, not an order.
-7. Side-by-side check: each day, the new House and OGE PDFs in rocket's `records` should equal `house.new` and `oge.new`.
+7. Optional parity check if both run on the same day. The new House and OGE PDFs in rocket's `records` should equal `house.new` and `oge.new`.
 
 ## Known gaps and TODO
 
@@ -98,6 +98,6 @@ Nancy still runs `rocket disclosures`. Nothing below has been switched. Run both
 
 | Rocket piece | Decision |
 |---|---|
-| `rocket disclosures` (`workflows/disclosures.py`, `providers/disclosures.py`, `providers/open_cabinet.py`, `providers/fmp.py`) | **Ported, not switched.** `scripts/disclosures.py` matches rocket on the 2026-12-03 inputs. Nancy keeps `rocket disclosures` until the two-week side-by-side passes. |
+| `rocket disclosures` (`workflows/disclosures.py`, `providers/disclosures.py`, `providers/open_cabinet.py`, `providers/fmp.py`) | **Ported, not switched.** `scripts/disclosures.py` matches rocket on the 2026-12-03 inputs. Nancy may switch now. |
 | Rocket lessons "official vs secondary stays labeled" and "`NO_NEW_RECORDS` is healthy, provider down is not" | **Keep** as rules in any port. |
 | `candidates.py` portfolio and watch overlap | **Drop.** It is unused (disabled by env unset). Read pana's levels file instead. |

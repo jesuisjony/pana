@@ -89,7 +89,7 @@ Differences from `rocket ism`:
 - The output is one flat JSON object. Rocket's `schema_version`, `run_id` and `evidence` envelope are gone.
 - P/E uses Yahoo's latest price. With `--as-of` and no `--prices`, it uses that session's close (`price_basis` says which).
 
-Before rocket goes away, run both for the next Manufacturing and Services releases and compare classes and levels (deprecation step 4).
+Jhonny waived the side-by-side on 2026-12-03 (deprecation step 4). If both scripts run on the same Manufacturing or Services release, compare classes and levels.
 
 ## Known gaps and TODO
 
