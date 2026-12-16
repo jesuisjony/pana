@@ -36,8 +36,8 @@ Observed in the bots' chats up to 2026-12-03:
 - **Perps** reads X through its tool and data through `crypto_derivs.py`.
 - **Lee** keeps its webhook Worker. The KRW-listing short runs in Lee's own `lee-listings` service, so rocket's `listings/` TypeScript is not moved (step 6).
 - **Fomo** keeps its Cloudflare Worker. It never depended on rocket.
-- **Nancy** keeps `rocket disclosures` until the side-by-side check in step 5 passes. The pana port exists (`scripts/disclosures.py`). See [Nancy](nancy.md#what-the-nancy-bot-would-change) for the switch.
-- **ISM** keeps `rocket ism` until the side-by-side check in step 4 passes. The pana port exists (`scripts/ism_run.py`). See [ISM](ism.md#what-the-ism-bot-would-change) for the switch.
+- **Nancy** may switch from `rocket disclosures` to `scripts/disclosures.py` without a waiting period (step 5). See [Nancy](nancy.md#what-the-nancy-bot-would-change) for the switch.
+- **ISM** may switch from `rocket ism` to `scripts/ism_run.py` without a waiting period (step 4). See [ISM](ism.md#what-the-ism-bot-would-change) for the switch.
 
 ## What to drop
 
@@ -72,6 +72,6 @@ Each step ends with a check before the next starts.
 	- Check: a week of runs with the same output and fewer LLM turns on quiet days.
 3. **Create one levels file** for Phillip and Porto (`scripts/levels.py`, done) and switch their close checks to `zones.py | snapshot_diff.py`. Jhonny waived the two-week side-by-side (2026-12-03); check the first live runs instead.
 4. **Port ISM.** The port (`ism_report.py`, TTM in `edgar_eps.py`, `ism_run.py`, `config/industry_exposure.json`) is done. Offline, it reproduces the 2026-12-02 classes and levels. Jhonny waived the side-by-side (2026-12-03): the ISM bot switches now.
-5. **Port Nancy's disclosures.** The port (`scripts/disclosures.py`: House Clerk index, OGE index, Open Cabinet export and coverage, FMP latest) is done. On the 2026-12-03 inputs it matches rocket's House and OGE filings, Open Cabinet `exported_at` and coverage status. Next, run it next to `rocket disclosures` for two weeks. Check: the same new filings each day. Then Nancy switches, and the `ROCKET_*` / `NAVE_*` names can leave the shared env file once no bot reads them.
+5. **Port Nancy's disclosures.** The port (`scripts/disclosures.py`: House Clerk index, OGE index, Open Cabinet export and coverage, FMP latest) is done. On the 2026-12-03 inputs it matches rocket's House and OGE filings, Open Cabinet `exported_at` and coverage status. Jhonny waived the side-by-side on 2026-12-03. Nancy may switch now. The `ROCKET_*` / `NAVE_*` names can leave the shared env file once no bot reads them.
 6. **`listings/` is not moved.** Lee's KRW-listing short is a separate stdlib-Python service (`lee-listings`) with its own paper ledger, watch daemon and tests. Rocket's TypeScript (dry-run whale handoff, refuses `WHALE_LIVE=true`) has no caller and Jhonny ruled out a whale integration, so it stays readable in the archived rocket and is not maintained. Reverse this only if Lee asks for the handoff code.
 7. **Archive rocket** on GitHub (Jhonny's action, read-only, not deleted). Keep the Hugging Face dataset. Tell Cat and Refa. Remove `/workspace/rocket-src` from routines.
