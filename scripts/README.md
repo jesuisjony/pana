@@ -29,13 +29,15 @@ These are small, read-only helpers for the recurring data work bots do. They use
 | `disclosures.py` | Pelosi House PTRs and Trump OGE filings (official), Open Cabinet 278-T rows and coverage (`OC_STALE`), FMP house/senate latest (optional), new vs a seen-state file | Nancy | `providers/disclosures.py`, `open_cabinet.py`, `workflows/disclosures.py` |
 | `snapshot_diff.py` | print only rows not seen before, with an optional silent mode and re-arming | all | none (new) |
 
+When a snapshot lists unavailable sources, `snapshot_diff.py` returns the partial diff with `unavailable` and exits 2 even with `--quiet`. It leaves the seen file unchanged. A missing price cannot clear an alert. New rows from a partial run may appear again on the next complete run.
+
 ## Tests
 
 ```bash
 python3 -m unittest discover -s scripts/tests -v
 ```
 
-There are 76 offline tests. They need no network. On 2026-12-03 all 76 passed. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
+The offline tests need no network. The expected values come from the bots' real cases, for example Porto's PEP thirds, the MSFT cap, BAC's trims, the FOMC false cron hits, and FIGHT's markets. Two deliberate mutations were caught: a stop that also fires intraday, and an FOMC decision taken from the first day of the meeting.
 
 The ISM tests replay rocket's 2026-12-02 run from `fixtures/ism/`. The fixtures are the recorded PR Newswire releases (trimmed to the title, headings and release body), SEC companyfacts with only the EPS tags, the last 45 Yahoo bars per name, and the run's prices and expected results. Two more mutations were caught: a P/E cap of 30 instead of 40, and quarter growth used in place of TTM growth.
 
