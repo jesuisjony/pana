@@ -4,6 +4,8 @@
 Reads JSON on stdin, picks a list of rows, keys each row, and compares against a
 state file. New rows are printed and recorded. With --quiet, no new rows means no
 output at all, so a routine can skip the LLM call and stay silent.
+A nonempty top-level unavailable field means the snapshot is incomplete.
+Report the partial diff and failures, leave state unchanged and exit 2.
 
   python3 scripts/zones.py levels.json --alerts-only \
     | python3 scripts/snapshot_diff.py --state ~/.pana/zones-seen.json \
@@ -23,7 +25,7 @@ import os
 import sys
 import tempfile
 
-from _common import EXIT_INPUT, EXIT_OK, emit, now_iso
+from _common import EXIT_INPUT, EXIT_OK, EXIT_UPSTREAM, emit, now_iso
 
 
 def pick_rows(payload, path: str | None) -> list:
@@ -72,7 +74,9 @@ def main(argv=None) -> int:
 
     fields = [f.strip() for f in args.key.split(",") if f.strip()]
     try:
-        rows = pick_rows(json.load(sys.stdin), args.rows)
+        payload = json.load(sys.stdin)
+        rows = pick_rows(payload, args.rows)
+        unavailable = payload.get("unavailable") if isinstance(payload, dict) else None
         seen = {}
         if os.path.exists(args.state):
             with open(args.state, encoding="utf-8") as fh:
@@ -83,10 +87,14 @@ def main(argv=None) -> int:
 
     stamp = now_iso()
     new, next_seen = diff(rows, seen, fields, stamp, args.rearm)
+    report = {"new": new, "new_count": len(new), "total_rows": len(rows)}
+    if unavailable:
+        emit({**report, "unavailable": unavailable})
+        return EXIT_UPSTREAM
     if not args.dry_run:
         write_atomic(args.state, {"updated_at": stamp, "seen": next_seen})
     if new or not args.quiet:
-        emit({"new": new, "new_count": len(new), "total_rows": len(rows)})
+        emit(report)
     return EXIT_OK
 
 

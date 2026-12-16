@@ -139,6 +139,24 @@ class SnapshotDiff(unittest.TestCase):
         self.assertEqual(json.loads(first.stdout)["new_count"], 1)
         self.assertEqual((second.returncode, second.stdout), (0, ""))
 
+    def test_unavailable_price_does_not_clear_or_silence_alerts(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "seen.json"
+            args = ("snapshot_diff.py", "--state", state, "--rows", "rows", "--key", "ticker", "--rearm", "--quiet")
+            complete = '{"rows": [{"ticker": "PEP"}], "unavailable": {}}'
+            self.assertEqual(run(*args, stdin=complete).returncode, 0)
+            before = state.read_bytes()
+            for rows in ([], [{"ticker": "NUE"}]):
+                missing = {"PEP": "no price"}
+                partial = run(*args, stdin=json.dumps({"rows": rows, "unavailable": missing}))
+                self.assertEqual(partial.returncode, 2)
+                report = json.loads(partial.stdout)
+                self.assertEqual(report["unavailable"], missing)
+                self.assertEqual(report["new"], rows)
+                self.assertEqual(state.read_bytes(), before)
+            recovered = run(*args, stdin=complete)
+            self.assertEqual((recovered.returncode, recovered.stdout), (0, ""))
+
     def test_rearm_lets_a_cleared_alert_fire_again(self):
         a = [{"t": "PEP"}]
         _, seen = snapshot_diff.diff(a, {}, ["t"], "t1", rearm=True)

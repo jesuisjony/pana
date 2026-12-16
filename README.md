@@ -51,9 +51,14 @@ Each routine run that calls an LLM costs tokens. Most runs find nothing new. The
 The typical routine shell looks like this:
 
 ```bash
+set -o pipefail
 out=$(python3 scripts/zones.py ~/.pana/levels.json --mode close --alerts-only \
 	| python3 scripts/snapshot_diff.py --state ~/.pana/phillip/seen.json \
-		--rows rows --key ticker,alerts --rearm --quiet)
+		--rows rows --key ticker,alerts --rearm --quiet) || {
+    status=$?
+    printf '%s\n' "$out" >&2
+    exit "$status"
+}
 [ -z "$out" ] && exit 0   # nothing new: no LLM turn, no message
 # otherwise hand $out to the bot for wording and judgment
 ```
